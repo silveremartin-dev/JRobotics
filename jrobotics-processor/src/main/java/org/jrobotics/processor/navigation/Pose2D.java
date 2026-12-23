@@ -85,10 +85,8 @@ public record Pose2D(
      * @return the rotated pose
      */
     public Pose2D rotate(double dtheta) {
-        double newTheta = theta + dtheta;
-        // Normalize to [-π, π]
-        while (newTheta > Math.PI) newTheta -= 2 * Math.PI;
-        while (newTheta < -Math.PI) newTheta += 2 * Math.PI;
+        double raw = theta + dtheta;
+        double newTheta = Double.isFinite(raw) ? Math.IEEEremainder(raw, 2.0 * Math.PI) : 0.0;
         return new Pose2D(x, y, newTheta);
     }
 }

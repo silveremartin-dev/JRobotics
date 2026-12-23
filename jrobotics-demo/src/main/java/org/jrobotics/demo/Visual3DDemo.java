@@ -54,31 +54,13 @@ public class Visual3DDemo {
         SimulationRunner runner = new SimulationRunner(world, 1.0 / 60.0, 60);
         runner.setVisualizer(visualizer);
 
-        // Get robot and create movement
-        final PhysicsBody[] robotRef = new PhysicsBody[1];
-        for (PhysicsBody body : world.getBodies()) {
-            if (body.id().equals("robot")) {
-                robotRef[0] = body;
-                break;
-            }
-        }
-
         // Circular + forward motion
         final double[] time = { 0 };
         runner.setStepCallback(() -> {
             time[0] += 1.0 / 60.0;
-
-            if (robotRef[0] != null) {
-                double vx = 2.0 + Math.sin(time[0] * 0.3) * 1.5;
-                double vy = Math.cos(time[0] * 0.5) * 3.0;
-
-                PhysicsBody robot = robotRef[0];
-                PhysicsBody updated = robot.withVelocity(new Vector3(vx, vy, 0));
-
-                world.getBodies().remove(robot);
-                world.addBody(updated);
-                robotRef[0] = updated;
-            }
+            double vx = 2.0 + Math.sin(time[0] * 0.3) * 1.5;
+            double vy = Math.cos(time[0] * 0.5) * 3.0;
+            world.setVelocity("robot", new Vector3(vx, vy, 0));
         });
 
         System.out.println("Starting 3D simulation...");

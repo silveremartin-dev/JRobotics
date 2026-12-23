@@ -194,6 +194,9 @@ public abstract class AbstractActuator<C> extends AbstractComponent implements A
      * @param value the new value
      */
     protected void setCurrentValue(double value) {
+        if (!Double.isFinite(value)) {
+            return;
+        }
         this.currentValue = Math.max(minValue, Math.min(maxValue, value));
     }
     
@@ -204,7 +207,8 @@ public abstract class AbstractActuator<C> extends AbstractComponent implements A
     
     @Override
     protected void doStop() throws Exception {
-        emergencyStop();
+        active.set(false);
+        doEmergencyStop();
         super.doStop();
     }
     

@@ -72,6 +72,12 @@ public class Servo extends AbstractActuator<ServoCommand> {
     public Servo(String id, String name, boolean simulationMode,
                  double minPulseMs, double maxPulseMs, double maxAngle) {
         super(id, name, 0, maxAngle);
+        if (!Double.isFinite(maxAngle) || maxAngle <= 0) {
+            throw new IllegalArgumentException("maxAngle must be positive: " + maxAngle);
+        }
+        if (!Double.isFinite(minPulseMs) || !Double.isFinite(maxPulseMs) || maxPulseMs <= minPulseMs) {
+            throw new IllegalArgumentException("Invalid pulse range: [" + minPulseMs + ", " + maxPulseMs + "]");
+        }
         this.simulationMode = simulationMode;
         this.minPulseMs = minPulseMs;
         this.maxPulseMs = maxPulseMs;
@@ -80,6 +86,9 @@ public class Servo extends AbstractActuator<ServoCommand> {
     
     @Override
     protected void doExecute(ServoCommand command) throws Exception {
+        if (command == null || !Double.isFinite(command.angle())) {
+            return;
+        }
         double clampedAngle = Math.max(0, Math.min(maxAngle, command.angle()));
         this.targetAngle = clampedAngle;
         this.holding = command.hold();

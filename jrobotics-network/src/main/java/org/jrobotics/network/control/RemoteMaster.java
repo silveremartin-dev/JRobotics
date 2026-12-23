@@ -97,11 +97,15 @@ public class RemoteMaster {
         NetworkMessage msg = NetworkMessage.create(MessageType.REQUEST, networkNode.getNodeId(), slaveId, payload);
         
         CompletableFuture<Message> responseFuture = new CompletableFuture<>();
-        pendingResponses.put(msg.getSequenceNumber(), responseFuture);
+        long seq = msg.getSequenceNumber();
+        pendingResponses.put(seq, responseFuture);
         
         networkNode.send(msg);
         
-        return responseFuture.thenApply(Message::getPayload);
+        return responseFuture
+                .orTimeout(5, TimeUnit.SECONDS)
+                .whenComplete((r, ex) -> pendingResponses.remove(seq))
+                .thenApply(Message::getPayload);
     }
     
     /**
@@ -111,14 +115,17 @@ public class RemoteMaster {
         NetworkMessage msg = NetworkMessage.create(MessageType.COMMAND, networkNode.getNodeId(), slaveId, payload);
         
         CompletableFuture<Message> responseFuture = new CompletableFuture<>();
-        pendingResponses.put(msg.getSequenceNumber(), responseFuture);
+        long seq = msg.getSequenceNumber();
+        pendingResponses.put(seq, responseFuture);
         
         networkNode.send(msg);
         
         return responseFuture.thenApply(m -> {
             Object success = m.getPayload().get("success");
-            return success != null && (Boolean) success;
-        }).orTimeout(5, TimeUnit.SECONDS).exceptionally(e -> false);
+            return Boolean.TRUE.equals(success);
+        }).orTimeout(5, TimeUnit.SECONDS)
+          .whenComplete((r, ex) -> pendingResponses.remove(seq))
+          .exceptionally(e -> false);
     }
     
     /**
@@ -200,8 +207,8 @@ public class RemoteMaster {
      */
     public static class SlaveInfo {
         private final String id;
-        private TelemetryData lastTelemetry;
-        private long lastUpdateTime;
+        private volatile TelemetryData lastTelemetry;
+        private volatile long lastUpdateTime;
         
         public SlaveInfo(String id) {
             this.id = id;

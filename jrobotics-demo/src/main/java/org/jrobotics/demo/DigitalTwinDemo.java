@@ -9,6 +9,8 @@ import org.jrobotics.sensor.vision.OpenCVCamera;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.Locale;
+
 /**
  * Demo application showcasing Digital Twin integration and Computer Vision.
  * 
@@ -36,25 +38,35 @@ public class DigitalTwinDemo {
             // 1. Setup Robot
             DifferentialDriveRobot robot = new DifferentialDriveRobot("robot-1", "MyRobot");
             logger.info("Robot created: {}", robot.getName());
-            robot.initialize();
-            robot.start();
 
-            // 2. Setup Camera (OpenCV)
+            // 2. Setup Camera (OpenCV) before starting robot
             // By default, device 0 is web cam. We catch exception if no camera is present.
             CameraSensor camera = null;
             try {
                 logger.info("Initializing Computer Vision (OpenCV)...");
                 camera = new OpenCVCamera("cam-1", 0);
-                camera.initialize();
-                camera.start();
-                logger.info("Camera started successfully. Resolution: {}x{}", camera.getWidth(), camera.getHeight());
-
-                // Add camera to robot (if supported, or just manage conceptually)
                 robot.addComponent(camera);
             } catch (Exception e) {
                 logger.warn(
-                        "Camera initialization failed (is a webcam connected?). Continuing without vision. Error: {}",
+                        "Camera setup failed (is a webcam connected?). Continuing without vision. Error: {}",
                         e.getMessage());
+                camera = null;
+            }
+
+            robot.initialize();
+            try {
+                robot.start();
+            } catch (Exception e) {
+                if (camera != null) {
+                    logger.warn("Camera unavailable, continuing without vision: {}", e.getMessage());
+                    robot.removeComponent(camera.getId());
+                    camera = null;
+                    robot = new DifferentialDriveRobot("robot-1", "MyRobot");
+                    robot.initialize();
+                    robot.start();
+                } else {
+                    throw e;
+                }
             }
 
             // 3. Setup Digital Twin Agent
@@ -83,8 +95,9 @@ public class DigitalTwinDemo {
                 position = position.add(velocity);
                 battery -= 0.1;
 
-                // Construct Shadow JSON
+                // Construct Shadow JSON (Locale.US ensures decimal dots)
                 String shadowState = String.format(
+                        Locale.US,
                         "{\"state\":{\"reported\":{\"battery\":%.1f, \"location\":{\"x\":%.2f, \"y\":%.2f}}}}",
                         battery, position.x(), position.y());
 

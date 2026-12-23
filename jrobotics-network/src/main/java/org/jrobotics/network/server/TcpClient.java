@@ -74,7 +74,9 @@ public class TcpClient extends AbstractNetworkNode {
             serverHost = parts[0];
             serverPort = Integer.parseInt(parts[1]);
 
-            socket = new Socket(serverHost, serverPort);
+            socket = new Socket();
+            socket.connect(new InetSocketAddress(serverHost, serverPort), 10_000);
+            socket.setSoTimeout(30_000);
             out = new DataOutputStream(new BufferedOutputStream(socket.getOutputStream()));
             in = new DataInputStream(new BufferedInputStream(socket.getInputStream()));
             running = true;
@@ -91,6 +93,7 @@ public class TcpClient extends AbstractNetworkNode {
                 logger.info("[{}] Connected to server at {}", System.currentTimeMillis(), address);
                 return true;
             }
+            disconnect();
         } catch (Exception e) {
             logger.error("[{}] Connect failed: {}", System.currentTimeMillis(), e.getMessage());
             disconnect();
@@ -153,10 +156,16 @@ public class TcpClient extends AbstractNetworkNode {
                 socket.close();
             } catch (IOException ignored) {
             }
+            socket = null;
         }
 
-        readExecutor.shutdownNow();
         logger.info("[{}] TCP client {} disconnected", System.currentTimeMillis(), getNodeId());
+    }
+
+    @Override
+    public void shutdown() throws LifecycleException {
+        super.shutdown();
+        readExecutor.shutdownNow();
     }
 
     private Message readMessage() throws IOException {

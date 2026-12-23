@@ -37,6 +37,8 @@ public class TcpServer extends AbstractNetworkNode {
 
     private static final Logger logger = LoggerFactory.getLogger(TcpServer.class);
     private static final int MAX_MESSAGE_SIZE = 10 * 1024 * 1024; // 10MB limit
+    private static final int MAX_WORKERS = 64;
+    private static final int CLIENT_SO_TIMEOUT_MS = 30_000;
 
     private final int port;
     private final ObjectMapper mapper = new ObjectMapper();
@@ -54,7 +56,7 @@ public class TcpServer extends AbstractNetworkNode {
     public TcpServer(String nodeId, int port) {
         super(nodeId);
         this.port = port;
-        this.acceptExecutor = Executors.newCachedThreadPool(r -> {
+        this.acceptExecutor = Executors.newFixedThreadPool(MAX_WORKERS, r -> {
             Thread t = new Thread(r, "TcpServer-" + nodeId);
             t.setDaemon(true);
             return t;
@@ -95,19 +97,22 @@ public class TcpServer extends AbstractNetworkNode {
      * Handles a client connection.
      */
     private void handleClient(Socket socket) {
+        String clientId = null;
+        ClientConnection conn = null;
         try {
+            socket.setSoTimeout(CLIENT_SO_TIMEOUT_MS);
             DataInputStream in = new DataInputStream(new BufferedInputStream(socket.getInputStream()));
             DataOutputStream out = new DataOutputStream(new BufferedOutputStream(socket.getOutputStream()));
 
             // Wait for connect message
             Message connectMsg = readMessage(in);
-            if (connectMsg == null || connectMsg.getType() != MessageType.CONNECT) {
+            if (connectMsg == null || connectMsg.getType() != MessageType.CONNECT || connectMsg.getSourceId() == null) {
                 socket.close();
                 return;
             }
 
-            String clientId = connectMsg.getSourceId();
-            ClientConnection conn = new ClientConnection(clientId, socket, out);
+            clientId = connectMsg.getSourceId();
+            conn = new ClientConnection(clientId, socket, out);
             clients.put(clientId, conn);
             addPeer(clientId);
 
@@ -126,8 +131,9 @@ public class TcpServer extends AbstractNetworkNode {
                 dispatchMessage(msg);
 
                 // Forward to target if specified
-                if (!msg.isBroadcast() && !getNodeId().equals(msg.getTargetId())) {
-                    ClientConnection target = clients.get(msg.getTargetId());
+                String targetId = msg.getTargetId();
+                if (!msg.isBroadcast() && targetId != null && !getNodeId().equals(targetId)) {
+                    ClientConnection target = clients.get(targetId);
                     if (target != null) {
                         writeMessage(target.out, msg);
                     }
@@ -136,25 +142,25 @@ public class TcpServer extends AbstractNetworkNode {
         } catch (Exception e) {
             logger.debug("[{}] Client handler error: {}", System.currentTimeMillis(), e.getMessage());
         } finally {
-            // Clean up
-            clients.values().removeIf(c -> {
-                if (c.socket.isClosed() || !c.socket.isConnected()) {
-                    removePeer(c.clientId);
-                    return true;
-                }
-                return false;
-            });
             try {
                 if (!socket.isClosed()) {
                     socket.close();
                 }
             } catch (IOException ignored) {
             }
+            if (clientId != null && conn != null) {
+                if (clients.remove(clientId, conn)) {
+                    removePeer(clientId);
+                }
+            }
         }
     }
 
     @Override
     public boolean send(Message message) {
+        if (message == null || message.getTargetId() == null) {
+            return false;
+        }
         ClientConnection conn = clients.get(message.getTargetId());
         if (conn != null) {
             try {

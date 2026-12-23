@@ -42,7 +42,7 @@ public class ComplementaryFilter {
      * @param alpha the filter coefficient (0.0 = accelerometer only, 1.0 = gyro only)
      */
     public ComplementaryFilter(double alpha) {
-        this.alpha = Math.max(0, Math.min(1, alpha));
+        this.alpha = Double.isFinite(alpha) ? Math.max(0.0, Math.min(1.0, alpha)) : 0.98;
     }
     
     /**
@@ -68,11 +68,15 @@ public class ComplementaryFilter {
     public void update(double accelX, double accelY, double accelZ,
                        double gyroX, double gyroY, double gyroZ,
                        long timestamp) {
+        if (!Double.isFinite(accelX) || !Double.isFinite(accelY) || !Double.isFinite(accelZ)
+                || !Double.isFinite(gyroX) || !Double.isFinite(gyroY) || !Double.isFinite(gyroZ)) {
+            return;
+        }
         
         // Calculate dt
         double dt = 0.01; // default 10ms
-        if (lastTimestamp > 0) {
-            dt = (timestamp - lastTimestamp) / 1000.0;
+        if (lastTimestamp >= 0) {
+            dt = Math.max(0.0, (timestamp - lastTimestamp) / 1000.0);
         }
         lastTimestamp = timestamp;
         
@@ -81,17 +85,24 @@ public class ComplementaryFilter {
         double accelPitch = Math.atan2(-accelX, Math.sqrt(accelY * accelY + accelZ * accelZ));
         
         // Integrate gyroscope
-        double gyroRoll = roll + gyroX * dt;
-        double gyroPitch = pitch + gyroY * dt;
-        double gyroYaw = yaw + gyroZ * dt;
+        double gyroRoll = wrapAngle(roll + gyroX * dt);
+        double gyroPitch = wrapAngle(pitch + gyroY * dt);
+        double gyroYaw = wrapAngle(yaw + gyroZ * dt);
         
-        // Complementary filter: combine gyro (high freq) with accel (low freq)
-        roll = alpha * gyroRoll + (1 - alpha) * accelRoll;
-        pitch = alpha * gyroPitch + (1 - alpha) * accelPitch;
+        // Complementary filter using wrapped angular innovation (avoids +/-pi flip)
+        roll = wrapAngle(gyroRoll + (1.0 - alpha) * wrapAngle(accelRoll - gyroRoll));
+        pitch = wrapAngle(gyroPitch + (1.0 - alpha) * wrapAngle(accelPitch - gyroPitch));
         yaw = gyroYaw; // Yaw can only come from gyro (or magnetometer)
         
         logger.trace("Complementary filter: roll={}, pitch={}, yaw={}", 
                 Math.toDegrees(roll), Math.toDegrees(pitch), Math.toDegrees(yaw));
+    }
+
+    private static double wrapAngle(double angle) {
+        if (!Double.isFinite(angle)) {
+            return 0.0;
+        }
+        return Math.IEEEremainder(angle, 2.0 * Math.PI);
     }
     
     /**
@@ -146,6 +157,8 @@ public class ComplementaryFilter {
      * @param alpha the new alpha (0-1)
      */
     public void setAlpha(double alpha) {
-        this.alpha = Math.max(0, Math.min(1, alpha));
+        if (Double.isFinite(alpha)) {
+            this.alpha = Math.max(0.0, Math.min(1.0, alpha));
+        }
     }
 }

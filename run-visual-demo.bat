@@ -21,9 +21,9 @@ if %ERRORLEVEL% neq 0 (
 )
 
 REM Build if needed
-if not exist "jrobotics-robot\target\classes" (
+if not exist "jrobotics-demo\target\classes" (
     echo Building project...
-    call mvn compile -DskipTests -q
+    call mvn install -DskipTests -pl jrobotics-demo -am -q
     if %ERRORLEVEL% neq 0 (
         echo ERROR: Build failed.
         pause
@@ -31,10 +31,10 @@ if not exist "jrobotics-robot\target\classes" (
     )
 )
 
-echo Starting 2D Swing visualization...
-echo Close the window to exit.
+echo Starting Console ASCII simulation...
+echo Press Ctrl+C to exit.
 echo.
 
-call mvn exec:java -pl jrobotics-robot -Dexec.mainClass="org.jrobotics.demo.VisualSimulationDemo" -q
+call mvn exec:java -pl jrobotics-demo -Dexec.mainClass="org.jrobotics.demo.VisualSimulationDemo" -q
 
 pause

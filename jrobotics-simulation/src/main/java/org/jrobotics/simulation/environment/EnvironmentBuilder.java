@@ -59,10 +59,20 @@ public class EnvironmentBuilder {
     }
 
     /**
-     * Adds a wall (static obstacle).
+     * Adds a wall (subdivided into static collision segments along its orientation).
      */
     public EnvironmentBuilder addWall(String id, double x, double y, double length, boolean vertical) {
-        bodies.add(PhysicsBody.staticBody(id, new Vector3(x, y, 0), length / 2));
+        double segmentRadius = 0.5;
+        int segments = Math.max(1, (int) Math.ceil(length / (segmentRadius * 2.0)));
+        double step = length / segments;
+        double startOffset = -length / 2.0 + step / 2.0;
+        for (int i = 0; i < segments; i++) {
+            double offset = startOffset + i * step;
+            double sx = vertical ? x : x + offset;
+            double sy = vertical ? y + offset : y;
+            String segId = segments == 1 ? id : id + "-" + i;
+            bodies.add(PhysicsBody.staticBody(segId, new Vector3(sx, sy, 0), segmentRadius));
+        }
         return this;
     }
 

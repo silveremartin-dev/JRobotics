@@ -65,11 +65,14 @@ public class KalmanFilter1D {
      * @param controlInput optional control input (can be 0)
      */
     public void predict(double controlInput) {
+        if (!Double.isFinite(controlInput)) {
+            return;
+        }
         // State prediction: x = x + u
         x = x + controlInput;
         
         // Covariance prediction: P = P + Q
-        p = p + q;
+        p = Math.max(0.0, p + q);
     }
     
     /**
@@ -78,14 +81,21 @@ public class KalmanFilter1D {
      * @param measurement the measurement value
      */
     public void update(double measurement) {
+        if (!Double.isFinite(measurement)) {
+            return;
+        }
+        double denom = p + r;
+        if (!Double.isFinite(denom) || denom <= 0.0) {
+            return;
+        }
         // Kalman gain: K = P / (P + R)
-        double k = p / (p + r);
+        double k = p / denom;
         
         // State update: x = x + K * (z - x)
         x = x + k * (measurement - x);
         
         // Covariance update: P = (1 - K) * P
-        p = (1 - k) * p;
+        p = Math.max(0.0, (1.0 - k) * p);
         
         logger.trace("Kalman update: x={}, P={}, K={}", x, p, k);
     }

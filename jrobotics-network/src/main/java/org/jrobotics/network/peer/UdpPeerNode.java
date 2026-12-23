@@ -10,6 +10,7 @@
 package org.jrobotics.network.peer;
 
 import org.jrobotics.core.LifecycleException;
+import org.jrobotics.core.concurrent.RobotExecutors;
 import org.jrobotics.network.*;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -42,7 +43,6 @@ public class UdpPeerNode extends AbstractNetworkNode {
     private final Map<String, InetSocketAddress> peerAddresses = new ConcurrentHashMap<>();
     private DatagramSocket socket;
     private volatile boolean running = false;
-    private Thread receiverThread;
 
     /**
      * Constructs a UDP peer node on the default port.
@@ -70,9 +70,7 @@ public class UdpPeerNode extends AbstractNetworkNode {
             socket = new DatagramSocket(port);
             running = true;
 
-            receiverThread = new Thread(this::receiveLoop, "UdpReceiver-" + getNodeId());
-            receiverThread.setDaemon(true);
-            receiverThread.start();
+            RobotExecutors.backgroundPool().execute(this::receiveLoop);
 
             logger.info("[{}] UDP peer node started on port {}", System.currentTimeMillis(), port);
         } catch (SocketException e) {
@@ -93,7 +91,7 @@ public class UdpPeerNode extends AbstractNetworkNode {
 
                 // Deserialize message
                 Message message = deserialize(packet.getData(), packet.getLength());
-                if (message != null) {
+                if (message != null && message.getSourceId() != null) {
                     // Track peer address
                     peerAddresses.put(message.getSourceId(),
                             new InetSocketAddress(packet.getAddress(), packet.getPort()));
@@ -107,6 +105,8 @@ public class UdpPeerNode extends AbstractNetworkNode {
                 }
             } catch (IOException e) {
                 logger.error("[{}] Receive error: {}", System.currentTimeMillis(), e.getMessage());
+            } catch (RuntimeException e) {
+                logger.error("[{}] Unexpected receive error: {}", System.currentTimeMillis(), e.getMessage(), e);
             }
         }
     }

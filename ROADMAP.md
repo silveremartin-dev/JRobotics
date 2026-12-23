@@ -1,89 +1,91 @@
 # JRobotics Roadmap & Milestones
 
-## Project Status: Production Ready (v2.0.0)
+## Project Status: v2.0.0 (Security-Audited & Hardened)
 
 This document tracks the implemented milestones, architectural maturity, and future development horizons for the **JRobotics** platform.
 
 ---
 
-## 🏁 Completed Milestones (v2.0.0)
+## Completed Milestones (v2.0.0)
 
 ### Phase 1: Foundation & Core Infrastructure
-- [x] Maven multi-module architecture (14 modules).
-- [x] Unified component state machine (`Lifecycle` interface with thread-safe atomic transitions).
-- [x] Asynchronous, high-throughput `EventBus`.
-- [x] Standardized concurrency workers via `RobotExecutors`.
-- [x] Internationalization framework (`I18n`) with multi-language bundles.
+- [x] Maven multi-module architecture (14 modules: parent + 13 submodules).
+- [x] Unified component & robot state machine (`Lifecycle` with atomic CAS transitions).
+- [x] Asynchronous, priority-ordered `EventBus` supporting class and interface subscriptions.
+- [x] Standardized concurrency pools via `RobotExecutors`.
+- [x] Internationalization framework (`I18n`) with 5 language bundles (EN, FR, ES, DE, ZH).
 
 ### Phase 2: Hardware Abstraction Layer (HAL)
-- [x] Standardized digital I/O (`GpioPin`), analog conversions, `I2CBus`, `SpiDevice`, and `SerialPort`.
-- [x] Embedded drivers for Raspberry Pi (Pi4J) and USB-UART (JSerialComm).
-- [x] `VirtualHalProvider` for mock testing and desktop simulation.
+- [x] Standardized bus interfaces (`GpioPin`, `I2CBus`, `I2CDevice`, `SpiBus`, `SpiDevice`, `SerialPort`).
+- [x] Raspberry Pi GPIO provider (`Pi4JProvider`).
+- [x] `SimulatedHalProvider` full virtual HAL suite for desktop simulation and testing.
 
 ### Phase 3: Sensors & State Estimation
-- [x] Unified generic sensor API (`Sensor<T>`).
-- [x] Implementations: LiDAR, Ultrasonic, IMU (9-DoF), Encoders, GPS/GNSS, Vosk Offline Speech Recognition.
-- [x] State estimation & filter algorithms:
-  - 1D Linear Kalman Filter.
-  - Multi-dimensional Extended Kalman Filter (EKF) with Gauss-Jordan inversion.
-  - Low-latency Complementary Filter.
+- [x] Unified generic sensor API (`Sensor<T>`, `AbstractSensor<T>`).
+- [x] Implementations: `LidarSensor`, `UltrasonicSensor`, `ImuSensor`, `DS18B20`, `OpenCVCamera`, `VoskVoiceSensor`.
+- [x] State estimation & fusion filters:
+  - `KalmanFilter1D`
+  - `ExtendedKalmanFilter` (EKF) with Gauss-Jordan inversion
+  - `ComplementaryFilter` with wrapped angular innovation
+  - `ParticleFilter` with low-variance resampling
 
-### Phase 4: Actuators & Motion Dynamics
-- [x] Motor controllers (DC, Stepper, Brushless ESC) with speed ramp curves.
-- [x] Servo controllers & multi-channel `ServoBank` coordinators.
-- [x] Closed-loop PID & feedforward controllers with anti-windup accumulator resets.
+### Phase 4: Actuators & Closed-Loop Control
+- [x] `Motor` with atomic encoder tick tracking and `Servo` / `ServoBank` coordinators.
+- [x] Distinct normal stop vs. `emergencyStop()` interlocks.
+- [x] `PIDController` with anti-windup clamping, derivative-on-measurement, and first-call kick guard.
 
 ### Phase 5: Kinematics & Robotics Platforms
-- [x] Differential Drive, Ackermann, and Omnidirectional kinematics.
-- [x] Multi-link `RoboticArm` manipulator with Cyclic Coordinate Descent (CCD) Inverse Kinematics solver.
-- [x] Hardware platform adapters (TurtleBot3, iRobot Create3, Arduino).
+- [x] `DifferentialDriveRobot` with forward/inverse kinematics and odometry.
+- [x] `RoboticArm` with Cyclic Coordinate Descent (`CcdInverseKinematicsSolver`).
+- [x] `HumanoidRobot` & `WalkingEngine` bipedal primitives.
+- [x] Hardware platform adapters (`TurtleBot3Adapter`, `Create3Adapter`, `ArduinoRobotAdapter`, `RaspberryPiRobotAdapter`).
 
 ### Phase 6: Simulation & Visualization
-- [x] 3D rigid-body dynamics engine (gravity, friction, restitution, collision manifolds).
-- [x] Garbage-free `Vector3Pool` with double-release guards.
-- [x] Visualizers: Terminal ASCII, JavaFX 2D canvas, Swing 2D, and JMonkeyEngine (jME3) 3D world.
+- [x] Physics engine (`PhysicsWorld`, `PhysicsBody`, `DefaultPhysicsEngine`, `SimulationRunner`, `EnvironmentBuilder`).
+- [x] Spatial indexing (`Quadtree`, `Octree`) and GC-free `Vector3Pool` with atomic double-release guards.
+- [x] Visualizers: `ConsoleVisualizer`, `Swing2DVisualizer`, `JavaFX2DVisualizer`, and `JMonkey3DVisualizer` (jME3).
 
 ### Phase 7: AI, Planning & Navigation
-- [x] Path planning: Grid-based A*, Dynamic Window Approach (DWA), RRT, Dijkstra.
-- [x] Simultaneous Localization and Mapping (SLAM): FastSLAM 2.0 & Occupancy Grid Mapping.
-- [x] Deep Java Library (DJL) neural inference (PyTorch, TensorFlow, ONNX).
-- [x] Real-time object detection (YOLO, SSD) with non-maximum suppression.
-- [x] Reinforcement learning: Deep Q-Network (DQN) and PPO Actor-Critic agents.
-- [x] Hierarchical Behavior Trees (`Sequence`, `Selector`, `Parallel`, `Inverter`, `Action`, `Condition`).
+- [x] Path planning: `AStarPathPlanner`, `DynamicWindowApproach` (DWA), `RRTPathPlanner`, `GoToGoalProcessor`.
+- [x] SLAM: `OccupancyGridSLAM` (bounded Bresenham ray-casting) and `FastSLAMProcessor`.
+- [x] Deep Learning & Vision: `DeepLearningProcessor` (DJL / PyTorch) and `ObjectDetectionProcessor` (YOLO / SSD).
+- [x] Reinforcement Learning: `DQNAgent` and `PPOAgent` with clipped surrogate gradients and safe JSON persistence.
+- [x] Behavior Trees (`BehaviorTree`, `Sequence`, `Selector`, `Action`, `Condition`, `BehaviorContext`).
 
 ### Phase 8: Swarm Robotics & Distributed Intelligence
-- [x] Flocking & formation control (Boids Reynolds algorithm, V-Shape, Circle, Grid).
-- [x] Distributed Shared Memory (DSM) with UDP multicast state synchronization.
-- [x] Swarm learning: Decentralized Federated Learning (FedAvg).
-- [x] Centralized fleet management via `HiveMindController`.
+- [x] Flocking & formation control (`SwarmController`, `FormationController`, `HiveMindController`).
+- [x] `DistributedSharedMemory` (DSM) with UDP multicast LWW synchronization.
+- [x] Decentralized Federated Learning (`FederatedLearningCoordinator` / FedAvg).
 
-### Phase 9: Security & Enterprise Readiness
-- [x] Hardened length-prefixed Jackson JSON wire protocols (preventing CWE-502 RCE).
-- [x] Mutual TLS 1.3 encryption with hostname endpoint verification (CWE-297).
-- [x] Constant-time token authentication (`MessageDigest.isEqual`) preventing timing attacks (CWE-208).
-- [x] Sandboxed Over-The-Air (OTA) firmware deployment with streaming SHA-256 validation (CWE-22).
-- [x] Anti-Slowloris protections on HTTP/WebSocket telemetry dashboard.
+### Phase 9: Security & Enterprise Hardening
+- [x] Hardened length-prefixed Jackson JSON wire protocols and RL model persistence (CWE-502 safe).
+- [x] Mutual TLS 1.3/1.2 encryption with enforced HTTPS endpoint hostname verification (CWE-297).
+- [x] Salted `PBKDF2WithHmacSHA256` password hashing and constant-time token/checksum verification (CWE-208 / CWE-916).
+- [x] Hardened Over-The-Air (OTA) updater with HTTPS/SSRF validation, size caps, and path-traversal sandboxing (CWE-22).
+- [x] Loopback-default, XSS-safe, Slowloris-protected HTTP/WebSocket telemetry dashboard.
 
 ### Phase 10: Tooling & Ecosystem Bridges
-- [x] `jrobotics-cli` interactive command-line terminal.
-- [x] `jrobotics-editor` visual Behavior Tree and robot designer.
-- [x] `jrobotics-benchmark` JMH performance testing harness.
-- [x] ROS 2 client bridge and Eclipse Paho MQTT IoT gateway.
+- [x] `jrobotics-cli` (Picocli CLI).
+- [x] `jrobotics-editor` (JavaFX visual designer).
+- [x] `jrobotics-benchmark` (JMH microbenchmark harness).
+- [x] `Ros2Bridge` (`jros2client`), `MqttBridge` (Eclipse Paho), and `DigitalTwinAgent`.
 
 ---
 
-## 🔮 Future Roadmap (v2.1+)
+## Future Roadmap (v2.1+)
 
-### Target: High-Density Swarms & Autonomous Fleets (v2.1)
+### Target: Expanded Hardware & Full-Stack Simulation (v2.1)
+- [ ] Full Pi4J I2C/SPI/PWM implementations and JSerialComm USB-UART driver in `jrobotics-hal`.
+- [ ] Full 3D collision response impulse solver in `DefaultPhysicsEngine` and 3D IK in `CcdInverseKinematicsSolver`.
 - [ ] Multi-agent RVO2 (Reciprocal Velocity Obstacles) collision avoidance in dense swarms.
-- [ ] 3D SLAM utilizing 3D LiDAR point clouds (NDT / ICP matching).
-- [ ] Native WebRTC video streaming directly within the telemetry dashboard.
+- [ ] Live CLI-to-robot RPC integration in `jrobotics-cli` and full YAML export/import in `jrobotics-editor`.
 
 ### Target: Cloud Fleet Orchestration (v2.2)
-- [ ] Kubernetes-native robot deployment operator.
+- [ ] Cryptographic Ed25519 firmware signature verification in `OTAUpdateManager`.
+- [ ] Native WebRTC video streaming directly within `DashboardServer`.
 - [ ] Hardware-in-the-Loop (HIL) automated CI test runners.
-- [ ] GraalVM Native Image ahead-of-time (AOT) compilation for instant sub-millisecond robot startup.
+- [ ] GraalVM Native Image ahead-of-time (AOT) compilation for fast edge startup.
 
 ---
 
-*Roadmap Version 2.0.0 — Updated: September 2026*
+*Roadmap Version 2.0.0 — Updated: December 2026*

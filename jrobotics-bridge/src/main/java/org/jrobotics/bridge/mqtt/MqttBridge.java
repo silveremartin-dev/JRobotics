@@ -17,6 +17,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.nio.charset.StandardCharsets;
+import java.util.regex.Pattern;
 
 /**
  * Bridge for MQTT connectivity.
@@ -34,6 +35,8 @@ import java.nio.charset.StandardCharsets;
 public class MqttBridge extends AbstractComponent implements MqttCallback {
 
     private static final Logger logger = LoggerFactory.getLogger(MqttBridge.class);
+    private static final Pattern SAFE_TOPIC_SEGMENT = Pattern.compile("^[a-zA-Z0-9/_-]+$");
+    private static final int CONNECT_TIMEOUT_SECONDS = 15;
 
     private final String brokerUrl;
     private final String clientId;
@@ -43,6 +46,12 @@ public class MqttBridge extends AbstractComponent implements MqttCallback {
 
     public MqttBridge(String id, String brokerUrl, String clientId) {
         super(id, "MQTT-Bridge-" + clientId, ComponentType.COMMUNICATION);
+        if (brokerUrl == null || brokerUrl.isBlank()) {
+            throw new IllegalArgumentException("Broker URL must not be blank");
+        }
+        if (clientId == null || !SAFE_TOPIC_SEGMENT.matcher(clientId).matches() || clientId.contains("/")) {
+            throw new IllegalArgumentException("Invalid MQTT clientId: " + clientId);
+        }
         this.brokerUrl = brokerUrl;
         this.clientId = clientId;
         this.baseTopic = "jrobotics/" + clientId;
@@ -57,6 +66,7 @@ public class MqttBridge extends AbstractComponent implements MqttCallback {
         MqttConnectOptions options = new MqttConnectOptions();
         options.setCleanSession(true);
         options.setAutomaticReconnect(true);
+        options.setConnectionTimeout(CONNECT_TIMEOUT_SECONDS);
 
         client.connect(options);
         logger.info("Connected to MQTT broker");
@@ -92,6 +102,10 @@ public class MqttBridge extends AbstractComponent implements MqttCallback {
      */
     public void publish(String subtopic, String payload) {
         if (!isRunning() || client == null || !client.isConnected()) {
+            return;
+        }
+        if (subtopic == null || !SAFE_TOPIC_SEGMENT.matcher(subtopic).matches() || payload == null) {
+            logger.warn("Rejected invalid MQTT subtopic or null payload: {}", subtopic);
             return;
         }
 

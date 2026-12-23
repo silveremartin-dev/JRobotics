@@ -94,6 +94,7 @@ public class SecureTransport {
 
         SSLSocketFactory factory = sslContext.getSocketFactory();
         SSLSocket socket = (SSLSocket) factory.createSocket(host, port);
+        socket.setSoTimeout(15_000);
 
         // Configure protocols
         socket.setEnabledProtocols(new String[] { "TLSv1.3", "TLSv1.2" });

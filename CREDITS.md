@@ -4,40 +4,42 @@
 
 ### Authors & Core Contributors
 
-- **Silvère Martin-Michiellot** - *Lead Architect & Principal Developer*
+- **Silvère Martin-Michiellot** — *Lead Architect & Principal Developer*
   - Email: <silvere.martin@gmail.com>
   - System architecture, robotics kinematics, multi-module framework design, and core platform development.
-- **Google DeepMind / Antigravity AI** - *AI Pair Programmer & QA Auditor*
-  - Rigorous security auditing, concurrency hardening, test suite orchestration, and automated optimizations.
+- **Google DeepMind / Antigravity AI** — *AI Pair Programmer & Security/QA Auditor*
+  - Full-codebase security auditing, concurrency & numerical hardening, test suite validation, and documentation alignment.
 
 ---
 
-## 📜 License
+## License
 
 JRobotics is open-source software licensed under the **MIT License**. See the [LICENSE](LICENSE) file for the full text.
 
 ---
 
-## 📦 Third-Party Libraries & Dependencies
+## Third-Party Libraries & Dependencies
 
 | Library | License | Primary Role / Usage in JRobotics |
 |:---|:---|:---|
-| **[Jackson](https://github.com/FasterXML/jackson)** | Apache 2.0 | Secure JSON serialization & network payload exchange |
-| **[SLF4J](https://www.slf4j.org/) & [Logback](https://logback.qos.ch/)** | MIT / EPL | High-performance asynchronous structured logging |
-| **[Deep Java Library (DJL)](https://djl.ai/)** | Apache 2.0 | Hardware-accelerated PyTorch / TensorFlow / ONNX inference |
-| **[JavaCV](https://github.com/bytedeco/javacv) / [OpenCV](https://opencv.org/)** | Apache 2.0 / Apache 2.0 | Real-time computer vision & frame processing |
+| **[Jackson](https://github.com/FasterXML/jackson)** | Apache 2.0 | Secure JSON serialization for network framing, DSM, OTA metadata, and RL models |
+| **[SLF4J](https://www.slf4j.org/) & [Logback](https://logback.qos.ch/)** | MIT / EPL | High-performance structured logging |
+| **[Deep Java Library (DJL)](https://djl.ai/)** | Apache 2.0 | PyTorch / ONNX deep learning inference |
+| **[JavaCV](https://github.com/bytedeco/javacv) / [OpenCV](https://opencv.org/)** | Apache 2.0 | Real-time computer vision & camera frame capture |
 | **[Vosk](https://alphacephei.com/vosk/)** | Apache 2.0 | Offline speech recognition & voice command processing |
 | **[jMonkeyEngine (jME3)](https://jmonkeyengine.org/)** | BSD 3-Clause | 3D visual simulation rendering and graphics pipeline |
-| **[jBullet](http://jbullet.advel.cz/)** | Zlib | Rigid-body dynamics and physical collision physics |
-| **[Pi4J](https://pi4j.com/)** | Apache 2.0 | Hardware Abstraction Layer for Raspberry Pi GPIO/I2C/SPI |
-| **[JSerialComm](https://fazecast.github.io/jSerialComm/)** | LGPL / Apache 2.0 | Cross-platform USB UART / Serial communication |
-| **[Eclipse Paho](https://www.eclipse.org/paho/)** | EPL 2.0 | MQTT messaging client for IoT cloud bridges |
-| **[JUnit 5](https://junit.org/junit5/) & [Mockito](https://site.mockito.org/)** | EPL 2.0 / MIT | Automated unit & integration testing framework |
+| **[JavaFX](https://openjfx.io/)** | GPL 2.0 with Classpath Exception | 2D simulation visualizer and visual robot editor (`jrobotics-editor`) |
+| **[Pi4J](https://pi4j.com/)** | Apache 2.0 | Hardware Abstraction Layer for Raspberry Pi GPIO |
+| **[jros2client](https://github.com/lambdaprime/jros2client)** | Apache 2.0 | Native Java ROS 2 DDS bridge |
+| **[Eclipse Paho](https://www.eclipse.org/paho/)** | EPL 2.0 | MQTT messaging client for IoT gateways |
+| **[Java-WebSocket](https://github.com/TooTallNate/Java-WebSocket)** | MIT | Real-time telemetry WebSocket server (`DashboardServer`) |
+| **[Picocli](https://picocli.info/)** | Apache 2.0 | Command-line interface (`jrobotics-cli`) |
+| **[JUnit 5](https://junit.org/junit5/), [Mockito](https://site.mockito.org/) & [Awaitility](http://www.awaitility.org/)** | EPL 2.0 / MIT / Apache 2.0 | Automated unit & integration testing |
 | **[JMH](https://openjdk.org/projects/code-tools/jmh/)** | GPL 2.0 with Classpath Exception | Microbenchmark measurement harnesses |
 
 ---
 
-## 📚 Scientific & Algorithmic References
+## Scientific & Algorithmic References
 
 1. **State Estimation & Sensor Fusion**:
    - Kalman, R. E. (1960). *A New Approach to Linear Filtering and Prediction Problems*. Journal of Basic Engineering.
@@ -61,5 +63,4 @@ JRobotics is open-source software licensed under the **MIT License**. See the [L
 
 ---
 
-*Credits Document — JRobotics Framework*
-
+*Credits Document — JRobotics Framework (Updated: December 2026)*

@@ -9,6 +9,7 @@
  */
 package org.jrobotics.network;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import java.util.Map;
 
 /**
@@ -70,6 +71,7 @@ public interface Message {
      * 
      * @return true if broadcast
      */
+    @JsonIgnore
     default boolean isBroadcast() {
         return getTargetId() == null || getTargetId().isEmpty();
     }

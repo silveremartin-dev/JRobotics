@@ -15,6 +15,8 @@ import org.slf4j.LoggerFactory;
 
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Simple 2D/3D physics world for robot simulation.
@@ -34,11 +36,11 @@ public class PhysicsWorld {
     private static final Logger logger = LoggerFactory.getLogger(PhysicsWorld.class);
 
     private final Map<String, PhysicsBody> bodies = new ConcurrentHashMap<>();
-    private final List<CollisionListener> collisionListeners = new ArrayList<>();
-    private Vector3 gravity = new Vector3(0, 0, -9.81);
-    private double friction = 0.1;
-    private double timeScale = 1.0;
-    private long stepCount = 0;
+    private final List<CollisionListener> collisionListeners = new CopyOnWriteArrayList<>();
+    private volatile Vector3 gravity = new Vector3(0, 0, -9.81);
+    private volatile double friction = 0.1;
+    private volatile double timeScale = 1.0;
+    private final AtomicLong stepCount = new AtomicLong(0);
 
     /**
      * Adds a body to the world.
@@ -103,41 +105,32 @@ public class PhysicsWorld {
      * @param dt time step in seconds
      */
     public void step(double dt) {
-        double scaledDt = dt * timeScale;
-        stepCount++;
-
-        // Update positions for dynamic bodies
-        List<PhysicsBody> updatedBodies = new ArrayList<>();
-
-        for (PhysicsBody body : bodies.values()) {
-            if (body.isStatic()) {
-                updatedBodies.add(body);
-                continue;
-            }
-
-            // Apply gravity
-            Vector3 acceleration = gravity;
-
-            // Update velocity: v = v + a*dt
-            Vector3 newVelocity = body.velocity().add(acceleration.multiply(scaledDt));
-
-            // Apply friction
-            newVelocity = newVelocity.multiply(1.0 - friction * scaledDt);
-
-            // Update position: p = p + v*dt
-            Vector3 newPosition = body.position().add(newVelocity.multiply(scaledDt));
-
-            // Update orientation
-            Vector3 newOrientation = body.orientation().add(body.angularVelocity().multiply(scaledDt));
-
-            updatedBodies.add(new PhysicsBody(
-                    body.id(), body.mass(), newPosition, newVelocity,
-                    newOrientation, body.angularVelocity(), body.boundingRadius(), false));
+        if (!Double.isFinite(dt) || dt <= 0) {
+            return;
         }
+        double scaledDt = dt * timeScale;
+        stepCount.incrementAndGet();
 
-        // Update bodies map
-        for (PhysicsBody body : updatedBodies) {
-            bodies.put(body.id(), body);
+        // Update positions for dynamic bodies without resurrecting concurrently removed bodies
+        for (String id : new ArrayList<>(bodies.keySet())) {
+            bodies.computeIfPresent(id, (k, body) -> {
+                if (body.isStatic()) {
+                    return body;
+                }
+                Vector3 acceleration = gravity;
+                Vector3 newVelocity = body.velocity().add(acceleration.multiply(scaledDt));
+
+                // Apply friction (clamped >= 0 to prevent reversal/explosion)
+                double damping = Math.max(0.0, 1.0 - friction * scaledDt);
+                newVelocity = newVelocity.multiply(damping);
+
+                Vector3 newPosition = body.position().add(newVelocity.multiply(scaledDt));
+                Vector3 newOrientation = body.orientation().add(body.angularVelocity().multiply(scaledDt));
+
+                return new PhysicsBody(
+                        body.id(), body.mass(), newPosition, newVelocity,
+                        newOrientation, body.angularVelocity(), body.boundingRadius(), false);
+            });
         }
 
         // Check collisions
@@ -172,31 +165,35 @@ public class PhysicsWorld {
      * @param force  the force vector (Newtons)
      */
     public void applyForce(String bodyId, Vector3 force) {
-        PhysicsBody body = bodies.get(bodyId);
-        if (body == null || body.isStatic())
+        if (bodyId == null || force == null) {
             return;
-
-        // F = ma, so a = F/m
-        Vector3 acceleration = force.multiply(1.0 / body.mass());
-        Vector3 newVelocity = body.velocity().add(acceleration);
-        bodies.put(bodyId, body.withVelocity(newVelocity));
+        }
+        bodies.computeIfPresent(bodyId, (k, body) -> {
+            if (body.isStatic() || body.mass() <= 0 || !Double.isFinite(body.mass())) {
+                return body;
+            }
+            // F = ma, so a = F/m
+            Vector3 acceleration = force.multiply(1.0 / body.mass());
+            Vector3 newVelocity = body.velocity().add(acceleration);
+            return body.withVelocity(newVelocity);
+        });
     }
 
     /**
      * Sets velocity directly for a body.
      */
     public void setVelocity(String bodyId, Vector3 velocity) {
-        PhysicsBody body = bodies.get(bodyId);
-        if (body == null || body.isStatic())
+        if (bodyId == null || velocity == null) {
             return;
-        bodies.put(bodyId, body.withVelocity(velocity));
+        }
+        bodies.computeIfPresent(bodyId, (k, body) -> body.isStatic() ? body : body.withVelocity(velocity));
     }
 
     /**
      * Gets the step count.
      */
     public long getStepCount() {
-        return stepCount;
+        return stepCount.get();
     }
 
     /**
@@ -204,7 +201,7 @@ public class PhysicsWorld {
      */
     public void reset() {
         bodies.clear();
-        stepCount = 0;
+        stepCount.set(0);
     }
 
     /**

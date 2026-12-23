@@ -20,6 +20,17 @@ if %ERRORLEVEL% neq 0 (
     exit /b 1
 )
 
+REM Build if needed
+if not exist "jrobotics-demo\target\classes" (
+    echo Building project...
+    call mvn install -DskipTests -pl jrobotics-demo -am -q
+    if %ERRORLEVEL% neq 0 (
+        echo ERROR: Build failed.
+        pause
+        exit /b 1
+    )
+)
+
 echo Starting Dashboard Server...
 echo Access the dashboard at http://localhost:8080
 echo.

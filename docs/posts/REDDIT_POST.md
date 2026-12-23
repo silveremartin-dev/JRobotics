@@ -36,7 +36,7 @@ I wanted to share what I built, how it’s structured, and see what the communit
 
 ---
 
-### 🧱 What is in the box? (14 Modules, ~25,000 LOC, 214+ Classes)
+### 🧱 What is in the box? (14 Modules, ~27,500 LOC, 214 Java Files)
 
 The framework is strictly decoupled into modular layers:
 
@@ -76,27 +76,24 @@ The framework is strictly decoupled into modular layers:
 #### 1. Differential Drive Robot + A* Path Planning
 ```java
 // Setup robot
-DifferentialDriveRobot robot = new DifferentialDriveRobot("Scout-1", 0.15, 0.30);
-robot.init(new DefaultRobotContext());
+DifferentialDriveRobot robot = new DifferentialDriveRobot("scout-1", "Scout-1", 0.30, 0.05);
+robot.initialize();
 robot.start();
 
 // Find shortest obstacle-free trajectory
 AStarPathPlanner planner = new AStarPathPlanner(100, 100);
 List<int[]> path = planner.findPath(0, 0, 45, 80);
 
-// Execute velocity command
-robot.drive(0.5, 0.0); // 0.5 m/s forward
+// Execute velocity command & update odometry
+robot.setVelocity(0.5, 0.0); // 0.5 m/s forward
+robot.updateOdometry(0.1);
 ```
 
-#### 2. 6-DoF Robotic Arm Inverse Kinematics
+#### 2. Multi-link Robotic Arm Inverse Kinematics (CCD)
 ```java
-RoboticArm arm = new RoboticArm("Arm-6DoF");
-arm.addSegment(1.0, Vector3.ZERO);
-arm.addSegment(0.8, new Vector3(1.0, 0, 0));
-arm.addSegment(0.5, new Vector3(1.8, 0, 0));
-
-CcdInverseKinematicsSolver solver = new CcdInverseKinematicsSolver(50, 0.01);
-boolean reached = solver.solve(arm, new Vector3(1.2, 0.5, 0.2));
+CcdInverseKinematicsSolver solver = new CcdInverseKinematicsSolver(
+        List.of(1.0, 0.8, 0.5), 100, 0.001);
+double[] angles = solver.solvePosition(new Vector3(1.2, 0.5, 0.0));
 ```
 
 ---

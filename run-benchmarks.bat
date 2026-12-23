@@ -14,10 +14,10 @@ cd /d "%~dp0"
 REM Build benchmark jar
 echo Building benchmarks...
 call mvn package -DskipTests -pl jrobotics-benchmark -am -q
-
-if not exist "jrobotics-benchmark\target\benchmarks.jar" (
-    echo Building uber JAR with shade plugin...
-    call mvn package -DskipTests -pl jrobotics-benchmark -Pbenchmark -q
+if %ERRORLEVEL% neq 0 (
+    echo ERROR: Benchmark build failed.
+    pause
+    exit /b 1
 )
 
 echo.

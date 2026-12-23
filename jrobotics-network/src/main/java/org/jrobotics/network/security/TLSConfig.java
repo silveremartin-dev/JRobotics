@@ -78,12 +78,13 @@ public class TLSConfig {
             KeyManagerFactory keyManagerFactory = null;
 
             if (keystorePath != null) {
+                char[] ksPass = keystorePassword != null ? keystorePassword.toCharArray() : new char[0];
                 keyStore = KeyStore.getInstance(keystoreType);
                 try (FileInputStream fis = new FileInputStream(keystorePath)) {
-                    keyStore.load(fis, keystorePassword.toCharArray());
+                    keyStore.load(fis, ksPass);
                 }
                 keyManagerFactory = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
-                keyManagerFactory.init(keyStore, keystorePassword.toCharArray());
+                keyManagerFactory.init(keyStore, ksPass);
             }
 
             // Load truststore
@@ -91,9 +92,10 @@ public class TLSConfig {
             TrustManagerFactory trustManagerFactory = null;
 
             if (truststorePath != null) {
+                char[] tsPass = truststorePassword != null ? truststorePassword.toCharArray() : null;
                 trustStore = KeyStore.getInstance(truststoreType);
                 try (FileInputStream fis = new FileInputStream(truststorePath)) {
-                    trustStore.load(fis, truststorePassword.toCharArray());
+                    trustStore.load(fis, tsPass);
                 }
                 trustManagerFactory = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
                 trustManagerFactory.init(trustStore);
@@ -143,7 +145,7 @@ public class TLSConfig {
      */
     public static TLSConfig insecureDefault() {
         return new Builder()
-                .protocol("TLS")
+                .protocol("TLSv1.3")
                 .keystoreType("JKS")
                 .truststoreType("JKS")
                 .build();

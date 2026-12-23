@@ -9,12 +9,15 @@
  */
 package org.jrobotics.processor.ai;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.jrobotics.processor.AbstractProcessor;
 import org.jrobotics.processor.learning.ReinforcementLearningAgent;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.io.*;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
@@ -73,11 +76,13 @@ public class DQNAgent extends AbstractProcessor<double[], Integer> implements Re
     private double tau = 0.01; // Soft update parameter
     private int batchSize = 32;
 
-    // Experience replay
+    // Experience replay (ring buffer semantics via write index)
     private final List<Experience> replayBuffer = new ArrayList<>();
     private int bufferCapacity = 10000;
+    private int bufferWriteIdx = 0;
 
     private final Random random = new Random();
+    private final ObjectMapper mapper = new ObjectMapper();
 
     /**
      * Creates a new DQN agent.
@@ -89,6 +94,9 @@ public class DQNAgent extends AbstractProcessor<double[], Integer> implements Re
      */
     public DQNAgent(String id, int stateSize, int actionSize, int hiddenSize) {
         super(id, "DQN-" + id);
+        if (stateSize <= 0 || actionSize <= 0 || hiddenSize <= 0) {
+            throw new IllegalArgumentException("Network dimensions must be positive");
+        }
         this.stateSize = stateSize;
         this.actionSize = actionSize;
         this.hiddenSize = hiddenSize;
@@ -144,6 +152,9 @@ public class DQNAgent extends AbstractProcessor<double[], Integer> implements Re
      */
     @Override
     public double[] act(double[] state) {
+        if (state == null || state.length < stateSize) {
+            throw new IllegalArgumentException("State vector must have length >= " + stateSize);
+        }
         int action;
         if (random.nextDouble() < epsilon) {
             // Explore
@@ -201,13 +212,26 @@ public class DQNAgent extends AbstractProcessor<double[], Integer> implements Re
      */
     @Override
     public void learn(double[] state, double[] action, double reward, double[] nextState) {
+        if (state == null || state.length < stateSize || action == null || action.length == 0 || !Double.isFinite(reward)) {
+            return;
+        }
         int actionIndex = (int) action[0];
+        if (actionIndex < 0 || actionIndex >= actionSize) {
+            return;
+        }
+        if (nextState != null && nextState.length < stateSize) {
+            return;
+        }
         boolean done = (nextState == null);
 
-        // Store experience
-        replayBuffer.add(new Experience(state, actionIndex, reward, nextState, done));
-        if (replayBuffer.size() > bufferCapacity) {
-            replayBuffer.remove(0);
+        // Store defensive copy of experience in O(1) ring buffer
+        Experience exp = new Experience(state.clone(), actionIndex, reward,
+                nextState != null ? nextState.clone() : null, done);
+        if (replayBuffer.size() < bufferCapacity) {
+            replayBuffer.add(exp);
+        } else if (bufferCapacity > 0) {
+            replayBuffer.set(bufferWriteIdx % bufferCapacity, exp);
+            bufferWriteIdx = (bufferWriteIdx + 1) % bufferCapacity;
         }
 
         // Learn from batch
@@ -355,13 +379,17 @@ public class DQNAgent extends AbstractProcessor<double[], Integer> implements Re
 
     @Override
     public void save(String path) {
-        try (ObjectOutputStream oos = new ObjectOutputStream(new FileOutputStream(path))) {
-            oos.writeObject(weightsInputHidden);
-            oos.writeObject(biasHidden);
-            oos.writeObject(weightsHiddenOutput);
-            oos.writeObject(biasOutput);
-            oos.writeDouble(epsilon);
-            logger.info("DQN model saved to {}", path);
+        if (path == null || path.isBlank() || path.contains("..")) {
+            logger.error("Rejected unsafe model save path: {}", path);
+            return;
+        }
+        try {
+            Path target = Path.of(path).toAbsolutePath().normalize();
+            DQNModelSnapshot snapshot = new DQNModelSnapshot(
+                    stateSize, hiddenSize, actionSize,
+                    weightsInputHidden, biasHidden, weightsHiddenOutput, biasOutput, epsilon);
+            mapper.writeValue(target.toFile(), snapshot);
+            logger.info("DQN model saved as JSON to {}", target);
         } catch (IOException e) {
             logger.error("Failed to save model", e);
         }
@@ -369,17 +397,47 @@ public class DQNAgent extends AbstractProcessor<double[], Integer> implements Re
 
     @Override
     public void load(String path) {
-        try (ObjectInputStream ois = new ObjectInputStream(new FileInputStream(path))) {
-            weightsInputHidden = (double[][]) ois.readObject();
-            biasHidden = (double[]) ois.readObject();
-            weightsHiddenOutput = (double[][]) ois.readObject();
-            biasOutput = (double[]) ois.readObject();
-            epsilon = ois.readDouble();
+        if (path == null || path.isBlank() || path.contains("..")) {
+            logger.error("Rejected unsafe model load path: {}", path);
+            return;
+        }
+        try {
+            Path source = Path.of(path).toAbsolutePath().normalize();
+            if (!Files.isRegularFile(source) || Files.size(source) > 50L * 1024 * 1024) {
+                logger.error("Invalid or oversized model file: {}", source);
+                return;
+            }
+            DQNModelSnapshot snapshot = mapper.readValue(source.toFile(), DQNModelSnapshot.class);
+            if (snapshot.stateSize() != stateSize || snapshot.hiddenSize() != hiddenSize
+                    || snapshot.actionSize() != actionSize
+                    || snapshot.weightsInputHidden() == null || snapshot.weightsInputHidden().length != stateSize
+                    || snapshot.biasHidden() == null || snapshot.biasHidden().length != hiddenSize
+                    || snapshot.weightsHiddenOutput() == null || snapshot.weightsHiddenOutput().length != hiddenSize
+                    || snapshot.biasOutput() == null || snapshot.biasOutput().length != actionSize) {
+                logger.error("DQN model dimension mismatch in {}", source);
+                return;
+            }
+            weightsInputHidden = snapshot.weightsInputHidden();
+            biasHidden = snapshot.biasHidden();
+            weightsHiddenOutput = snapshot.weightsHiddenOutput();
+            biasOutput = snapshot.biasOutput();
+            epsilon = Double.isFinite(snapshot.epsilon()) ? snapshot.epsilon() : epsilon;
             copyToTargetNetwork();
-            logger.info("DQN model loaded from {}", path);
-        } catch (IOException | ClassNotFoundException e) {
+            logger.info("DQN model loaded from {}", source);
+        } catch (IOException e) {
             logger.error("Failed to load model", e);
         }
+    }
+
+    private record DQNModelSnapshot(
+            int stateSize,
+            int hiddenSize,
+            int actionSize,
+            double[][] weightsInputHidden,
+            double[] biasHidden,
+            double[][] weightsHiddenOutput,
+            double[] biasOutput,
+            double epsilon) {
     }
 
     @Override

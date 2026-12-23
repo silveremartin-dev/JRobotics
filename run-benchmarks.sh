@@ -13,6 +13,10 @@ cd "$(dirname "$0")"
 
 echo "Building benchmarks..."
 mvn package -DskipTests -pl jrobotics-benchmark -am -q
+if [ $? -ne 0 ]; then
+    echo "ERROR: Benchmark build failed."
+    exit 1
+fi
 
 echo
 echo "Running JMH benchmarks..."

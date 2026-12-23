@@ -42,17 +42,30 @@ public class NetworkMessage implements Message {
      * @param targetId the target ID (null for broadcast)
      * @param payload the message payload
      */
+    public NetworkMessage(
+            MessageType type,
+            String sourceId,
+            String targetId,
+            Map<String, Object> payload) {
+        this(type, sourceId, targetId, null, null, payload);
+    }
+
+    /**
+     * Deserialization constructor preserving timestamp and sequence number.
+     */
     @JsonCreator
     public NetworkMessage(
             @JsonProperty("type") MessageType type,
             @JsonProperty("sourceId") String sourceId,
             @JsonProperty("targetId") String targetId,
+            @JsonProperty("timestamp") Long timestamp,
+            @JsonProperty("sequenceNumber") Long sequenceNumber,
             @JsonProperty("payload") Map<String, Object> payload) {
         this.type = type;
         this.sourceId = sourceId;
         this.targetId = targetId;
-        this.timestamp = System.currentTimeMillis();
-        this.sequenceNumber = sequenceCounter.incrementAndGet();
+        this.timestamp = timestamp != null ? timestamp : System.currentTimeMillis();
+        this.sequenceNumber = sequenceNumber != null ? sequenceNumber : sequenceCounter.incrementAndGet();
         this.payload = payload != null ? new ConcurrentHashMap<>(payload) : new ConcurrentHashMap<>();
     }
     

@@ -9,12 +9,15 @@
  */
 package org.jrobotics.processor.ai;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.jrobotics.processor.AbstractProcessor;
 import org.jrobotics.processor.learning.ReinforcementLearningAgent;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.io.*;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
@@ -76,9 +79,11 @@ public class PPOAgent extends AbstractProcessor<double[], double[]> implements R
     private int epochs = 10; // Update epochs per batch
 
     // Trajectory buffer
+    private static final int MAX_TRAJECTORY_LENGTH = 2048;
     private final List<Transition> trajectoryBuffer = new ArrayList<>();
 
     private final Random random = new Random();
+    private final ObjectMapper mapper = new ObjectMapper();
 
     /**
      * Creates a new PPO agent.
@@ -90,6 +95,9 @@ public class PPOAgent extends AbstractProcessor<double[], double[]> implements R
      */
     public PPOAgent(String id, int stateSize, int actionSize, int hiddenSize) {
         super(id, "PPO-" + id);
+        if (stateSize <= 0 || actionSize <= 0 || hiddenSize <= 0) {
+            throw new IllegalArgumentException("Network dimensions must be positive");
+        }
         this.stateSize = stateSize;
         this.actionSize = actionSize;
         this.hiddenSize = hiddenSize;
@@ -203,14 +211,18 @@ public class PPOAgent extends AbstractProcessor<double[], double[]> implements R
      */
     @Override
     public void learn(double[] state, double[] action, double reward, double[] nextState) {
+        if (state == null || state.length < stateSize || action == null || action.length < actionSize
+                || !Double.isFinite(reward)) {
+            return;
+        }
         boolean done = (nextState == null);
         double value = forwardCritic(state);
         double logProb = computeLogProb(state, action);
 
-        trajectoryBuffer.add(new Transition(state, action, reward, value, logProb, done));
+        trajectoryBuffer.add(new Transition(state.clone(), action.clone(), reward, value, logProb, done));
 
-        if (done) {
-            // Episode ended, compute advantages and update
+        if (done || trajectoryBuffer.size() >= MAX_TRAJECTORY_LENGTH) {
+            // Episode ended or horizon reached, compute advantages and update
             computeAdvantages();
             updateNetworks();
             trajectoryBuffer.clear();
@@ -254,13 +266,15 @@ public class PPOAgent extends AbstractProcessor<double[], double[]> implements R
 
     private void updateNetworks() {
         for (int epoch = 0; epoch < epochs; epoch++) {
-            for (Transition tr : trajectoryBuffer) {
+            for (int idx = 0; idx < trajectoryBuffer.size(); idx++) {
+                Transition tr = trajectoryBuffer.get(idx);
                 // Compute new log prob and value
                 double newLogProb = computeLogProb(tr.state, tr.action);
                 double newValue = forwardCritic(tr.state);
 
-                // PPO objective (clipped)
-                double ratio = Math.exp(newLogProb - tr.oldLogProb);
+                // PPO objective (clipped) with overflow guard
+                double logDiff = clip(newLogProb - tr.oldLogProb, -20.0, 20.0);
+                double ratio = Math.exp(logDiff);
                 double surr1 = ratio * tr.advantage;
                 double surr2 = clip(ratio, 1 - clipEpsilon, 1 + clipEpsilon) * tr.advantage;
                 double policyLoss = -Math.min(surr1, surr2);
@@ -269,11 +283,11 @@ public class PPOAgent extends AbstractProcessor<double[], double[]> implements R
                 double valueLoss = 0.5 * Math.pow(newValue - tr.returnValue, 2);
 
                 // Log losses periodically for diagnostics
-                if (epoch == 0 && trajectoryBuffer.indexOf(tr) == 0) {
+                if (epoch == 0 && idx == 0) {
                     logger.debug("PPO update - Policy loss: {}, Value loss: {}", policyLoss, valueLoss);
                 }
 
-                // Simplified gradient update (actor)
+                // Clipped surrogate gradient update (actor)
                 updateActor(tr.state, tr.action, tr.advantage, ratio);
 
                 // Update critic
@@ -283,6 +297,17 @@ public class PPOAgent extends AbstractProcessor<double[], double[]> implements R
     }
 
     private void updateActor(double[] state, double[] action, double advantage, double ratio) {
+        // Zero policy gradient when PPO clip bound is active in the direction of advantage
+        boolean clipped = (advantage >= 0 && ratio > 1.0 + clipEpsilon)
+                || (advantage < 0 && ratio < 1.0 - clipEpsilon);
+        if (clipped) {
+            return;
+        }
+        double effectiveAdvantage = ratio * advantage;
+        if (!Double.isFinite(effectiveAdvantage)) {
+            return;
+        }
+
         double[] mean = forwardActor(state);
         double[] hidden = new double[hiddenSize];
         for (int j = 0; j < hiddenSize; j++) {
@@ -298,7 +323,7 @@ public class PPOAgent extends AbstractProcessor<double[], double[]> implements R
         for (int j = 0; j < actionSize; j++) {
             double std = Math.exp(logStd[j]);
             double diff = action[j] - mean[j];
-            double grad = (diff / (std * std)) * advantage;
+            double grad = (diff / (std * std)) * effectiveAdvantage;
             double tanhDeriv = 1 - mean[j] * mean[j];
             outputGrad[j] = grad * tanhDeriv;
         }
@@ -391,17 +416,18 @@ public class PPOAgent extends AbstractProcessor<double[], double[]> implements R
 
     @Override
     public void save(String path) {
-        try (ObjectOutputStream oos = new ObjectOutputStream(new FileOutputStream(path))) {
-            oos.writeObject(actorW1);
-            oos.writeObject(actorB1);
-            oos.writeObject(actorW2);
-            oos.writeObject(actorB2);
-            oos.writeObject(criticW1);
-            oos.writeObject(criticB1);
-            oos.writeObject(criticW2);
-            oos.writeDouble(criticB2);
-            oos.writeObject(logStd);
-            logger.info("PPO model saved to {}", path);
+        if (path == null || path.isBlank() || path.contains("..")) {
+            logger.error("Rejected unsafe model save path: {}", path);
+            return;
+        }
+        try {
+            Path target = Path.of(path).toAbsolutePath().normalize();
+            PPOModelSnapshot snapshot = new PPOModelSnapshot(
+                    stateSize, hiddenSize, actionSize,
+                    actorW1, actorB1, actorW2, actorB2,
+                    criticW1, criticB1, criticW2, criticB2, logStd);
+            mapper.writeValue(target.toFile(), snapshot);
+            logger.info("PPO model saved as JSON to {}", target);
         } catch (IOException e) {
             logger.error("Failed to save model", e);
         }
@@ -409,20 +435,58 @@ public class PPOAgent extends AbstractProcessor<double[], double[]> implements R
 
     @Override
     public void load(String path) {
-        try (ObjectInputStream ois = new ObjectInputStream(new FileInputStream(path))) {
-            actorW1 = (double[][]) ois.readObject();
-            actorB1 = (double[]) ois.readObject();
-            actorW2 = (double[][]) ois.readObject();
-            actorB2 = (double[]) ois.readObject();
-            criticW1 = (double[][]) ois.readObject();
-            criticB1 = (double[]) ois.readObject();
-            criticW2 = (double[][]) ois.readObject();
-            criticB2 = ois.readDouble();
-            logStd = (double[]) ois.readObject();
-            logger.info("PPO model loaded from {}", path);
-        } catch (IOException | ClassNotFoundException e) {
+        if (path == null || path.isBlank() || path.contains("..")) {
+            logger.error("Rejected unsafe model load path: {}", path);
+            return;
+        }
+        try {
+            Path source = Path.of(path).toAbsolutePath().normalize();
+            if (!Files.isRegularFile(source) || Files.size(source) > 50L * 1024 * 1024) {
+                logger.error("Invalid or oversized model file: {}", source);
+                return;
+            }
+            PPOModelSnapshot snapshot = mapper.readValue(source.toFile(), PPOModelSnapshot.class);
+            if (snapshot.stateSize() != stateSize || snapshot.hiddenSize() != hiddenSize
+                    || snapshot.actionSize() != actionSize
+                    || snapshot.actorW1() == null || snapshot.actorW1().length != stateSize
+                    || snapshot.actorB1() == null || snapshot.actorB1().length != hiddenSize
+                    || snapshot.actorW2() == null || snapshot.actorW2().length != hiddenSize
+                    || snapshot.actorB2() == null || snapshot.actorB2().length != actionSize
+                    || snapshot.criticW1() == null || snapshot.criticW1().length != stateSize
+                    || snapshot.criticB1() == null || snapshot.criticB1().length != hiddenSize
+                    || snapshot.criticW2() == null || snapshot.criticW2().length != hiddenSize
+                    || snapshot.logStd() == null || snapshot.logStd().length != actionSize) {
+                logger.error("PPO model dimension mismatch in {}", source);
+                return;
+            }
+            actorW1 = snapshot.actorW1();
+            actorB1 = snapshot.actorB1();
+            actorW2 = snapshot.actorW2();
+            actorB2 = snapshot.actorB2();
+            criticW1 = snapshot.criticW1();
+            criticB1 = snapshot.criticB1();
+            criticW2 = snapshot.criticW2();
+            criticB2 = snapshot.criticB2();
+            logStd = snapshot.logStd();
+            logger.info("PPO model loaded from {}", source);
+        } catch (IOException e) {
             logger.error("Failed to load model", e);
         }
+    }
+
+    private record PPOModelSnapshot(
+            int stateSize,
+            int hiddenSize,
+            int actionSize,
+            double[][] actorW1,
+            double[] actorB1,
+            double[][] actorW2,
+            double[] actorB2,
+            double[][] criticW1,
+            double[] criticB1,
+            double[][] criticW2,
+            double criticB2,
+            double[] logStd) {
     }
 
     @Override

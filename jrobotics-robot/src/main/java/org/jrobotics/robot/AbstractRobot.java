@@ -98,13 +98,13 @@ public abstract class AbstractRobot implements Robot {
     
     @Override
     public void addComponent(Component component) {
+        Objects.requireNonNull(component, "component must not be null");
         if (isRunning()) {
             throw new IllegalStateException("Cannot add components while robot is running");
         }
-        if (components.containsKey(component.getId())) {
+        if (components.putIfAbsent(component.getId(), component) != null) {
             throw new IllegalArgumentException("Component with ID already exists: " + component.getId());
         }
-        components.put(component.getId(), component);
         component.setRobot(this);
         logger.info("[{}] Added component: {} ({})", System.currentTimeMillis(), 
                 component.getName(), component.getId());
@@ -149,10 +149,9 @@ public abstract class AbstractRobot implements Robot {
     
     @Override
     public void initialize() throws LifecycleException {
-        if (state.get() != LifecycleState.CREATED) {
+        if (!state.compareAndSet(LifecycleState.CREATED, LifecycleState.INITIALIZING)) {
             throw new LifecycleException("Cannot initialize: not in CREATED state");
         }
-        setState(LifecycleState.INITIALIZING);
         logger.info("[{}] Initializing robot: {}", System.currentTimeMillis(), name);
         
         try {
@@ -171,10 +170,15 @@ public abstract class AbstractRobot implements Robot {
     
     @Override
     public void start() throws LifecycleException {
-        if (!state.get().canStart()) {
-            throw new LifecycleException("Cannot start: not in startable state");
+        while (true) {
+            LifecycleState current = state.get();
+            if (!current.canStart()) {
+                throw new LifecycleException("Cannot start: not in startable state");
+            }
+            if (state.compareAndSet(current, LifecycleState.STARTING)) {
+                break;
+            }
         }
-        setState(LifecycleState.STARTING);
         logger.info("[{}] Starting robot: {}", System.currentTimeMillis(), name);
         
         try {
@@ -193,10 +197,9 @@ public abstract class AbstractRobot implements Robot {
     
     @Override
     public void pause() throws LifecycleException {
-        if (state.get() != LifecycleState.RUNNING) {
+        if (!state.compareAndSet(LifecycleState.RUNNING, LifecycleState.PAUSING)) {
             throw new LifecycleException("Cannot pause: not running");
         }
-        setState(LifecycleState.PAUSING);
         
         try {
             for (Component component : components.values()) {
@@ -212,10 +215,9 @@ public abstract class AbstractRobot implements Robot {
     
     @Override
     public void resume() throws LifecycleException {
-        if (state.get() != LifecycleState.PAUSED) {
+        if (!state.compareAndSet(LifecycleState.PAUSED, LifecycleState.RESUMING)) {
             throw new LifecycleException("Cannot resume: not paused");
         }
-        setState(LifecycleState.RESUMING);
         
         try {
             for (Component component : components.values()) {
@@ -231,11 +233,15 @@ public abstract class AbstractRobot implements Robot {
     
     @Override
     public void stop() throws LifecycleException {
-        LifecycleState current = state.get();
-        if (current != LifecycleState.RUNNING && current != LifecycleState.PAUSED) {
-            throw new LifecycleException("Cannot stop: not running or paused");
+        while (true) {
+            LifecycleState current = state.get();
+            if (current != LifecycleState.RUNNING && current != LifecycleState.PAUSED) {
+                throw new LifecycleException("Cannot stop: not running or paused");
+            }
+            if (state.compareAndSet(current, LifecycleState.STOPPING)) {
+                break;
+            }
         }
-        setState(LifecycleState.STOPPING);
         logger.info("[{}] Stopping robot: {}", System.currentTimeMillis(), name);
         
         try {
@@ -253,21 +259,39 @@ public abstract class AbstractRobot implements Robot {
     
     @Override
     public void shutdown() throws LifecycleException {
-        setState(LifecycleState.DESTROYING);
+        while (true) {
+            LifecycleState current = state.get();
+            if (current == LifecycleState.DESTROYED || current == LifecycleState.DESTROYING) {
+                return;
+            }
+            if (state.compareAndSet(current, LifecycleState.DESTROYING)) {
+                break;
+            }
+        }
         logger.info("[{}] Shutting down robot: {}", System.currentTimeMillis(), name);
         
+        Exception firstError = null;
         try {
             doShutdown();
-            for (Component component : components.values()) {
-                component.shutdown();
-            }
-            eventBus.shutdown();
-            setState(LifecycleState.DESTROYED);
-            logger.info("[{}] Robot {} shut down successfully", System.currentTimeMillis(), name);
         } catch (Exception e) {
-            setState(LifecycleState.ERROR);
-            throw new LifecycleException("Failed to shutdown robot: " + name, e);
+            firstError = e;
         }
+        for (Component component : components.values()) {
+            try {
+                component.shutdown();
+            } catch (Exception e) {
+                if (firstError == null) {
+                    firstError = e;
+                }
+            }
+        }
+        eventBus.shutdown();
+        if (firstError != null) {
+            setState(LifecycleState.ERROR);
+            throw new LifecycleException("Failed to shutdown robot: " + name, firstError);
+        }
+        setState(LifecycleState.DESTROYED);
+        logger.info("[{}] Robot {} shut down successfully", System.currentTimeMillis(), name);
     }
     
     // Template methods for subclasses

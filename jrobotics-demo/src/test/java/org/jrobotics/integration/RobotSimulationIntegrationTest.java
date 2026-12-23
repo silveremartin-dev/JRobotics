@@ -34,7 +34,10 @@ class RobotSimulationIntegrationTest {
                 .build();
 
         assertNotNull(world);
-        assertEquals(7, world.getBodies().size(), "4 walls + 2 obstacles + 1 robot = 7 bodies");
+        assertNotNull(world.getBody("robot"), "Robot should be present in world");
+        assertNotNull(world.getBody("wall1"), "Obstacle 1 should be present in world");
+        assertNotNull(world.getBody("wall2"), "Obstacle 2 should be present in world");
+        assertEquals(73, world.getBodies().size(), "70 segmented perimeter wall bodies + 2 obstacles + 1 robot = 73 bodies");
 
         // Create path planner
         AStarPathPlanner planner = new AStarPathPlanner(40, 30, true);

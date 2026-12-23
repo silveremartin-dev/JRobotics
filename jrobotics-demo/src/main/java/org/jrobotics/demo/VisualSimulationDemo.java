@@ -47,34 +47,13 @@ public class VisualSimulationDemo {
         SimulationRunner runner = new SimulationRunner(world, 1.0 / 10.0, 10); // 10 FPS for console
         runner.setVisualizer(visualizer);
 
-        // Get robot body and add simple movement
-        final PhysicsBody[] robotRef = new PhysicsBody[1];
-        for (PhysicsBody body : world.getBodies()) {
-            if (body.id().equals("robot")) {
-                robotRef[0] = body;
-                break;
-            }
-        }
-
         // Add a step callback to move the robot in a pattern
         final double[] time = { 0 };
         runner.setStepCallback(() -> {
             time[0] += 0.1;
-
-            if (robotRef[0] != null) {
-                // Circular motion
-                double vx = Math.cos(time[0] * 0.5) * 2.0;
-                double vy = Math.sin(time[0] * 0.5) * 2.0;
-
-                // Update robot velocity
-                PhysicsBody robot = robotRef[0];
-                PhysicsBody updated = robot.withVelocity(new Vector3(vx, vy, 0));
-
-                // Find and update in world
-                world.getBodies().remove(robot);
-                world.addBody(updated);
-                robotRef[0] = updated;
-            }
+            double vx = Math.cos(time[0] * 0.5) * 2.0;
+            double vy = Math.sin(time[0] * 0.5) * 2.0;
+            world.setVelocity("robot", new Vector3(vx, vy, 0));
         });
 
         System.out.println("Starting console simulation...");

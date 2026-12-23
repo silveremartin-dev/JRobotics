@@ -19,7 +19,7 @@
 
     <name>JRobotics</name>
     <description>World-Class General Purpose Robotics API for Java</description>
-    <url>https://github.com/silvere-martin/jrobotics</url>
+    <url>https://github.com/silveremartin-dev/JRobotics</url>
     <inceptionYear>2025</inceptionYear>
 
     <licenses>
@@ -89,7 +89,7 @@
         <maven-surefire-plugin.version>3.2.3</maven-surefire-plugin.version>
         <maven-javadoc-plugin.version>3.6.3</maven-javadoc-plugin.version>
         <maven-source-plugin.version>3.3.0</maven-source-plugin.version>
-        <jacoco-plugin.version>0.8.12</jacoco-plugin.version>
+        <jacoco-plugin.version>0.8.13</jacoco-plugin.version>
     </properties>
 
     <dependencyManagement>

@@ -116,10 +116,10 @@ public abstract class AbstractComponent implements Component {
 
     @Override
     public void initialize() throws LifecycleException {
-        if (state.get() != LifecycleState.CREATED) {
+        if (!state.compareAndSet(LifecycleState.CREATED, LifecycleState.INITIALIZING)) {
             throw new LifecycleException("Cannot initialize: not in CREATED state", state.get());
         }
-        setState(LifecycleState.INITIALIZING);
+        logger.debug("[{}] State changed: {} -> {}", id, LifecycleState.CREATED, LifecycleState.INITIALIZING);
         logger.info("[{}] Initializing component: {}", id, name);
 
         try {
@@ -134,10 +134,16 @@ public abstract class AbstractComponent implements Component {
 
     @Override
     public void start() throws LifecycleException {
-        if (!state.get().canStart()) {
-            throw new LifecycleException("Cannot start: not in startable state", state.get());
+        while (true) {
+            LifecycleState current = state.get();
+            if (!current.canStart()) {
+                throw new LifecycleException("Cannot start: not in startable state", current);
+            }
+            if (state.compareAndSet(current, LifecycleState.STARTING)) {
+                logger.debug("[{}] State changed: {} -> {}", id, current, LifecycleState.STARTING);
+                break;
+            }
         }
-        setState(LifecycleState.STARTING);
         logger.info("[{}] Starting component: {}", id, name);
 
         try {
@@ -152,10 +158,9 @@ public abstract class AbstractComponent implements Component {
 
     @Override
     public void pause() throws LifecycleException {
-        if (state.get() != LifecycleState.RUNNING) {
+        if (!state.compareAndSet(LifecycleState.RUNNING, LifecycleState.PAUSING)) {
             throw new LifecycleException("Cannot pause: not running", state.get());
         }
-        setState(LifecycleState.PAUSING);
         logger.debug("[{}] Pausing component", id);
 
         try {
@@ -169,10 +174,9 @@ public abstract class AbstractComponent implements Component {
 
     @Override
     public void resume() throws LifecycleException {
-        if (state.get() != LifecycleState.PAUSED) {
+        if (!state.compareAndSet(LifecycleState.PAUSED, LifecycleState.RESUMING)) {
             throw new LifecycleException("Cannot resume: not paused", state.get());
         }
-        setState(LifecycleState.RESUMING);
         logger.debug("[{}] Resuming component", id);
 
         try {
@@ -186,11 +190,15 @@ public abstract class AbstractComponent implements Component {
 
     @Override
     public void stop() throws LifecycleException {
-        LifecycleState currentState = state.get();
-        if (currentState != LifecycleState.RUNNING && currentState != LifecycleState.PAUSED) {
-            throw new LifecycleException("Cannot stop: not running or paused", currentState);
+        while (true) {
+            LifecycleState currentState = state.get();
+            if (currentState != LifecycleState.RUNNING && currentState != LifecycleState.PAUSED) {
+                throw new LifecycleException("Cannot stop: not running or paused", currentState);
+            }
+            if (state.compareAndSet(currentState, LifecycleState.STOPPING)) {
+                break;
+            }
         }
-        setState(LifecycleState.STOPPING);
         logger.info("[{}] Stopping component", id);
 
         try {
@@ -205,7 +213,15 @@ public abstract class AbstractComponent implements Component {
 
     @Override
     public void shutdown() throws LifecycleException {
-        setState(LifecycleState.DESTROYING);
+        while (true) {
+            LifecycleState current = state.get();
+            if (current == LifecycleState.DESTROYED || current == LifecycleState.DESTROYING) {
+                return;
+            }
+            if (state.compareAndSet(current, LifecycleState.DESTROYING)) {
+                break;
+            }
+        }
         logger.info("[{}] Shutting down component", id);
 
         try {

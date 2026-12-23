@@ -56,6 +56,9 @@ public class ParticleFilter {
      * @param numParticles number of particles
      */
     public ParticleFilter(int numParticles) {
+        if (numParticles <= 0) {
+            throw new IllegalArgumentException("numParticles must be positive: " + numParticles);
+        }
         this.numParticles = numParticles;
         this.particles = new double[numParticles][3];
         this.weights = new double[numParticles];
@@ -180,9 +183,13 @@ public class ParticleFilter {
             sumWeights += weights[i];
         }
         
-        if (sumWeights > 0) {
+        if (sumWeights > 0 && Double.isFinite(sumWeights)) {
             for (int i = 0; i < numParticles; i++) {
                 weights[i] /= sumWeights;
+            }
+        } else {
+            for (int i = 0; i < numParticles; i++) {
+                weights[i] = 1.0 / numParticles;
             }
         }
     }
@@ -239,7 +246,11 @@ public class ParticleFilter {
      * Gets all particles for visualization.
      */
     public double[][] getParticles() {
-        return particles.clone();
+        double[][] copy = new double[numParticles][];
+        for (int i = 0; i < numParticles; i++) {
+            copy[i] = particles[i].clone();
+        }
+        return copy;
     }
     
     /**
@@ -256,6 +267,9 @@ public class ParticleFilter {
         double sumSquaredWeights = 0;
         for (double w : weights) {
             sumSquaredWeights += w * w;
+        }
+        if (sumSquaredWeights <= 0.0 || !Double.isFinite(sumSquaredWeights)) {
+            return 0.0;
         }
         return 1.0 / sumSquaredWeights;
     }
@@ -276,12 +290,16 @@ public class ParticleFilter {
     }
     
     private double gaussian(double x, double sigma) {
+        if (!Double.isFinite(x) || !Double.isFinite(sigma) || sigma <= 0.0) {
+            return 0.0;
+        }
         return Math.exp(-0.5 * x * x / (sigma * sigma)) / (sigma * Math.sqrt(2 * Math.PI));
     }
     
     private double normalizeAngle(double angle) {
-        while (angle > Math.PI) angle -= 2 * Math.PI;
-        while (angle < -Math.PI) angle += 2 * Math.PI;
-        return angle;
+        if (!Double.isFinite(angle)) {
+            return 0.0;
+        }
+        return Math.IEEEremainder(angle, 2.0 * Math.PI);
     }
 }

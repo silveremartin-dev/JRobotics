@@ -10,6 +10,8 @@
 package org.jrobotics.robot.wheeled;
 
 import org.jrobotics.core.Capability;
+import org.jrobotics.core.LifecycleException;
+import org.jrobotics.core.LifecycleState;
 import org.jrobotics.robot.AbstractRobot;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -59,6 +61,12 @@ public class DifferentialDriveRobot extends AbstractRobot {
      */
     public DifferentialDriveRobot(String id, String name, double wheelBase, double wheelRadius) {
         super(id, name);
+        if (!Double.isFinite(wheelBase) || wheelBase <= 0) {
+            throw new IllegalArgumentException("wheelBase must be positive: " + wheelBase);
+        }
+        if (!Double.isFinite(wheelRadius) || wheelRadius <= 0) {
+            throw new IllegalArgumentException("wheelRadius must be positive: " + wheelRadius);
+        }
         this.wheelBase = wheelBase;
         this.wheelRadius = wheelRadius;
         
@@ -107,22 +115,40 @@ public class DifferentialDriveRobot extends AbstractRobot {
      * @param dt time step in seconds
      */
     public void updateOdometry(double dt) {
+        if (!Double.isFinite(dt)) {
+            return;
+        }
         // Simple Euler integration
         x += linearVelocity * Math.cos(theta) * dt;
         y += linearVelocity * Math.sin(theta) * dt;
-        theta += angularVelocity * dt;
+        double nextTheta = theta + angularVelocity * dt;
         
-        // Normalize theta to [-π, π]
-        while (theta > Math.PI) theta -= 2 * Math.PI;
-        while (theta < -Math.PI) theta += 2 * Math.PI;
+        // Normalize theta to [-π, π] safely (avoids infinite loop on Infinity)
+        theta = Double.isFinite(nextTheta) ? Math.IEEEremainder(nextTheta, 2.0 * Math.PI) : 0.0;
     }
-    
+
+    @Override
+    protected void doStop() throws Exception {
+        linearVelocity = 0;
+        angularVelocity = 0;
+        super.doStop();
+    }
+
     /**
-     * Stops the robot.
+     * Stops the robot motion and transitions lifecycle to STOPPED if running or paused.
      */
+    @Override
     public void stop() {
         linearVelocity = 0;
         angularVelocity = 0;
+        LifecycleState current = getState();
+        if (current == LifecycleState.RUNNING || current == LifecycleState.PAUSED) {
+            try {
+                super.stop();
+            } catch (LifecycleException e) {
+                logger.warn("Error stopping robot {}: {}", getName(), e.getMessage());
+            }
+        }
     }
     
     /**
@@ -165,6 +191,9 @@ public class DifferentialDriveRobot extends AbstractRobot {
      * @return array of [leftSpeed, rightSpeed] normalized to -1.0 to 1.0
      */
     public double[] calculateWheelSpeeds(double linear, double angular, double maxWheelSpeed) {
+        if (!Double.isFinite(maxWheelSpeed) || maxWheelSpeed <= 0) {
+            throw new IllegalArgumentException("maxWheelSpeed must be positive: " + maxWheelSpeed);
+        }
         // Inverse kinematics for differential drive
         double leftWheelVel = (linear - angular * wheelBase / 2.0) / wheelRadius;
         double rightWheelVel = (linear + angular * wheelBase / 2.0) / wheelRadius;

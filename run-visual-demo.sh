@@ -19,17 +19,17 @@ if ! command -v mvn &> /dev/null; then
 fi
 
 # Build if needed
-if [ ! -d "jrobotics-robot/target/classes" ]; then
+if [ ! -d "jrobotics-demo/target/classes" ]; then
     echo "Building project..."
-    mvn compile -DskipTests -q
+    mvn install -DskipTests -pl jrobotics-demo -am -q
     if [ $? -ne 0 ]; then
         echo "ERROR: Build failed."
         exit 1
     fi
 fi
 
-echo "Starting 2D Swing visualization..."
-echo "Close the window to exit."
+echo "Starting Console ASCII simulation..."
+echo "Press Ctrl+C to exit."
 echo
 
-mvn exec:java -pl jrobotics-robot -Dexec.mainClass="org.jrobotics.demo.VisualSimulationDemo" -q
+mvn exec:java -pl jrobotics-demo -Dexec.mainClass="org.jrobotics.demo.VisualSimulationDemo" -q

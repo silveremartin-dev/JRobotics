@@ -25,8 +25,9 @@ import java.util.concurrent.ConcurrentHashMap;
 public class BehaviorContext {
     
     private final Map<String, Object> blackboard = new ConcurrentHashMap<>();
-    private long tickCount = 0;
-    private long lastTickTime = System.currentTimeMillis();
+    private volatile long tickCount = 0;
+    private volatile long lastTickTime = System.currentTimeMillis();
+    private volatile long deltaTime = 0;
     
     /**
      * Gets a value from the blackboard.
@@ -61,7 +62,14 @@ public class BehaviorContext {
      * @param value the value
      */
     public void set(String key, Object value) {
-        blackboard.put(key, value);
+        if (key == null) {
+            return;
+        }
+        if (value == null) {
+            blackboard.remove(key);
+        } else {
+            blackboard.put(key, value);
+        }
     }
     
     /**
@@ -94,8 +102,10 @@ public class BehaviorContext {
      * Called at the start of each tick.
      */
     public void tick() {
+        long now = System.currentTimeMillis();
+        deltaTime = Math.max(0L, now - lastTickTime);
+        lastTickTime = now;
         tickCount++;
-        lastTickTime = System.currentTimeMillis();
     }
     
     /**
@@ -108,11 +118,11 @@ public class BehaviorContext {
     }
     
     /**
-     * Gets the time since last tick in milliseconds.
+     * Gets the elapsed time between the last two ticks in milliseconds.
      * 
      * @return the delta time
      */
     public long getDeltaTime() {
-        return System.currentTimeMillis() - lastTickTime;
+        return deltaTime;
     }
 }

@@ -19,6 +19,9 @@ import org.jrobotics.sensor.SensorException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.nio.file.Path;
+import java.util.Set;
+
 import static org.bytedeco.opencv.global.opencv_imgcodecs.imwrite;
 
 /**
@@ -32,10 +35,12 @@ import static org.bytedeco.opencv.global.opencv_imgcodecs.imwrite;
 public class OpenCVCamera extends AbstractSensor<Mat> implements CameraSensor {
 
     private static final Logger logger = LoggerFactory.getLogger(OpenCVCamera.class);
+    private static final Set<String> ALLOWED_EXTENSIONS = Set.of(".png", ".jpg", ".jpeg", ".bmp");
 
     private final int deviceId;
     private final OpenCVFrameGrabber grabber;
     private final OpenCVFrameConverter.ToMat converter = new OpenCVFrameConverter.ToMat();
+    private final Object cameraLock = new Object();
 
     private int width = 640;
     private int height = 480;
@@ -61,29 +66,47 @@ public class OpenCVCamera extends AbstractSensor<Mat> implements CameraSensor {
 
     @Override
     protected void doStart() throws Exception {
-        logger.info("Starting camera device {}", deviceId);
-        grabber.start();
-        setSampleRate(grabber.getFrameRate());
+        synchronized (cameraLock) {
+            logger.info("Starting camera device {}", deviceId);
+            grabber.start();
+            double fps = grabber.getFrameRate();
+            if (Double.isFinite(fps) && fps > 0) {
+                setSampleRate(fps);
+            }
+        }
     }
 
     @Override
     protected void doStop() throws Exception {
-        logger.info("Stopping camera device {}", deviceId);
-        grabber.stop();
-        grabber.release();
+        super.doStop();
+        synchronized (cameraLock) {
+            logger.info("Stopping camera device {}", deviceId);
+            grabber.stop();
+        }
+    }
+
+    @Override
+    protected void doShutdown() throws Exception {
+        super.doShutdown();
+        synchronized (cameraLock) {
+            grabber.release();
+            converter.close();
+        }
     }
 
     @Override
     protected Mat doRead(long timeoutMs) throws Exception {
-        Frame frame = grabber.grab();
-        if (frame == null) {
-            return null;
-        }
+        synchronized (cameraLock) {
+            Frame frame = grabber.grab();
+            if (frame == null) {
+                return null;
+            }
 
-        // Convert to Mat
-        // Clone is necessary because the converter reuses the Mat wrapper
-        Mat mat = converter.convert(frame);
-        return mat != null ? mat.clone() : null;
+            // Convert to Mat
+            // Clone is necessary because the converter reuses the Mat wrapper
+            Mat mat = converter.convert(frame);
+            return mat != null ? mat.clone() : null;
+        }
     }
 
     @Override
@@ -116,15 +139,32 @@ public class OpenCVCamera extends AbstractSensor<Mat> implements CameraSensor {
 
     @Override
     public void snapshot(String filepath) {
+        if (filepath == null || filepath.isBlank()) {
+            logger.error("Snapshot failed: filepath must not be blank");
+            return;
+        }
+        Path target = Path.of(filepath).toAbsolutePath().normalize();
+        String fileName = target.getFileName() != null ? target.getFileName().toString().toLowerCase() : "";
+        boolean allowedExt = ALLOWED_EXTENSIONS.stream().anyMatch(fileName::endsWith);
+        if (!allowedExt || filepath.contains("..")) {
+            logger.error("Snapshot rejected unsafe path or extension: {}", filepath);
+            return;
+        }
+        Mat frame = null;
         try {
-            Mat frame = read().orElseThrow(() -> new SensorException(getId(), "Could not grab frame for snapshot"));
-            boolean success = imwrite(filepath, frame);
+            frame = read().orElseThrow(() -> new SensorException(getId(), "Could not grab frame for snapshot"));
+            boolean success = imwrite(target.toString(), frame);
             if (!success) {
-                throw new SensorException(getId(), "Failed to write image to " + filepath);
+                throw new SensorException(getId(), "Failed to write image to " + target);
             }
-            logger.info("Snapshot saved to {}", filepath);
+            logger.info("Snapshot saved to {}", target);
         } catch (Exception e) {
             logger.error("Snapshot failed: {}", e.getMessage());
+        } finally {
+            if (frame != null) {
+                frame.release();
+                frame.close();
+            }
         }
     }
 

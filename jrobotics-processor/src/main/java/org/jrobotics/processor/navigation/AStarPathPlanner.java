@@ -59,6 +59,9 @@ public class AStarPathPlanner {
      * @param allowDiagonal allow diagonal movement
      */
     public AStarPathPlanner(int width, int height, boolean allowDiagonal) {
+        if (width <= 0 || height <= 0) {
+            throw new IllegalArgumentException("Grid dimensions must be positive");
+        }
         this.width = width;
         this.height = height;
         this.obstacles = new boolean[width][height];
@@ -142,6 +145,8 @@ public class AStarPathPlanner {
                 int ny = current.y + DIRECTIONS[d][1];
                 
                 if (!isValid(nx, ny) || obstacles[nx][ny]) continue;
+                // Prevent diagonal corner-cutting through touching obstacles
+                if (d >= 4 && (obstacles[current.x][ny] || obstacles[nx][current.y])) continue;
                 if (closedSet.contains(key(nx, ny))) continue;
                 
                 // Movement cost
@@ -152,11 +157,11 @@ public class AStarPathPlanner {
                     k -> new Node(nx, ny));
                 
                 if (tentativeG < neighbor.gScore) {
+                    // Remove before mutating priority key to preserve heap invariant
+                    openSet.remove(neighbor);
                     neighbor.parent = current;
                     neighbor.gScore = tentativeG;
                     neighbor.fScore = tentativeG + heuristic(nx, ny, goalX, goalY);
-                    
-                    openSet.remove(neighbor);
                     openSet.add(neighbor);
                 }
             }
@@ -170,10 +175,13 @@ public class AStarPathPlanner {
      */
     public List<double[]> findPathWorld(double startX, double startY, 
             double goalX, double goalY, double cellSize) {
-        int sx = (int) (startX / cellSize);
-        int sy = (int) (startY / cellSize);
-        int gx = (int) (goalX / cellSize);
-        int gy = (int) (goalY / cellSize);
+        if (!Double.isFinite(cellSize) || cellSize <= 0) {
+            throw new IllegalArgumentException("cellSize must be positive: " + cellSize);
+        }
+        int sx = (int) Math.floor(startX / cellSize);
+        int sy = (int) Math.floor(startY / cellSize);
+        int gx = (int) Math.floor(goalX / cellSize);
+        int gy = (int) Math.floor(goalY / cellSize);
         
         List<int[]> gridPath = findPath(sx, sy, gx, gy);
         List<double[]> worldPath = new ArrayList<>();

@@ -15,12 +15,16 @@ import org.java_websocket.WebSocket;
 import org.java_websocket.handshake.ClientHandshake;
 import org.java_websocket.server.WebSocketServer;
 import org.jrobotics.core.Robot;
+import org.jrobotics.core.concurrent.RobotExecutors;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
@@ -65,9 +69,20 @@ public class DashboardServer {
      * @param port base port (HTTP=port, WS=port+1)
      */
     public DashboardServer(int port) {
+        this("127.0.0.1", port);
+    }
+
+    /**
+     * Creates a dashboard server bound to a specific host address.
+     *
+     * @param bindHost bind address (e.g., "127.0.0.1" for loopback-only access)
+     * @param port     base port (HTTP=port, WS=port+1)
+     */
+    public DashboardServer(String bindHost, int port) {
         instance = this;
-        this.wsServer = new TelemetryServer(port + 1);
-        this.httpServer = new HttpServer(port);
+        String host = (bindHost == null || bindHost.isBlank()) ? "127.0.0.1" : bindHost;
+        this.wsServer = new TelemetryServer(host, port + 1);
+        this.httpServer = new HttpServer(host, port);
         this.telemetryLoop = Executors.newSingleThreadScheduledExecutor(r -> {
             Thread t = new Thread(r, "Dashboard-Telemetry");
             t.setDaemon(true);
@@ -86,13 +101,13 @@ public class DashboardServer {
      * Starts the dashboard server.
      */
     public void start() {
-        new Thread(httpServer::start, "Dashboard-HTTP").start();
+        RobotExecutors.backgroundPool().execute(httpServer::start);
         wsServer.start();
 
         // Broadcast telemetry at 10Hz
         telemetryLoop.scheduleAtFixedRate(this::broadcastTelemetry, 0, 100, TimeUnit.MILLISECONDS);
 
-        logger.info("Dashboard started. Access at http://localhost:{}", httpServer.port);
+        logger.info("Dashboard started. Access at http://{}:{}", httpServer.bindHost, httpServer.port);
     }
 
     /**
@@ -185,8 +200,8 @@ public class DashboardServer {
 
     private class TelemetryServer extends WebSocketServer {
 
-        public TelemetryServer(int port) {
-            super(new InetSocketAddress(port));
+        public TelemetryServer(String bindHost, int port) {
+            super(new InetSocketAddress(bindHost, port));
         }
 
         @Override
@@ -219,23 +234,28 @@ public class DashboardServer {
     // --- Simple HTTP Server ---
 
     private static class HttpServer {
+        private static final int MAX_REQUEST_LINE_BYTES = 4096;
+        private static final int MAX_HTTP_WORKERS = 8;
+
+        private final String bindHost;
         private final int port;
         private volatile boolean running = true;
         private ServerSocket socket;
-        private final ExecutorService httpExecutor = Executors.newCachedThreadPool(r -> {
+        private final ExecutorService httpExecutor = Executors.newFixedThreadPool(MAX_HTTP_WORKERS, r -> {
             Thread t = new Thread(r, "Dashboard-HTTP-Worker");
             t.setDaemon(true);
             return t;
         });
 
-        public HttpServer(int port) {
+        public HttpServer(String bindHost, int port) {
+            this.bindHost = bindHost;
             this.port = port;
         }
 
         public void start() {
             try {
-                socket = new ServerSocket(port);
-                logger.info("HTTP Server listening on port {}", port);
+                socket = new ServerSocket(port, 50, InetAddress.getByName(bindHost));
+                logger.info("HTTP Server listening on {}:{}", bindHost, port);
 
                 while (running && !socket.isClosed()) {
                     Socket client = socket.accept();
@@ -258,29 +278,40 @@ public class DashboardServer {
         private void handle(Socket client) {
             try (client;
                     OutputStream out = client.getOutputStream();
-                    java.io.InputStream in = client.getInputStream()) {
+                    InputStream in = client.getInputStream()) {
 
-                // Read request line
-                try (java.util.Scanner scanner = new java.util.Scanner(in).useDelimiter("\\r\\n")) {
-                    if (scanner.hasNext()) {
-                        String requestLine = scanner.next();
-                        String[] parts = requestLine.split(" ");
-                        if (parts.length >= 2) {
-
-                            String path = parts[1];
-
-                            if (path.startsWith("/api/")) {
-                                handleApi(out, path);
-                            } else {
-                                handleStatic(out);
-                            }
+                String requestLine = readBoundedLine(in, MAX_REQUEST_LINE_BYTES);
+                if (requestLine != null && !requestLine.isEmpty()) {
+                    String[] parts = requestLine.split(" ");
+                    if (parts.length >= 2) {
+                        String path = parts[1];
+                        if (path.startsWith("/api/")) {
+                            handleApi(out, path);
+                        } else {
+                            handleStatic(out);
                         }
                     }
                 }
-
             } catch (Exception e) {
                 logger.warn("HTTP request failed", e);
             }
+        }
+
+        private String readBoundedLine(InputStream in, int maxBytes) throws IOException {
+            ByteArrayOutputStream buffer = new ByteArrayOutputStream(256);
+            int b;
+            while ((b = in.read()) != -1) {
+                if (b == '\n') {
+                    break;
+                }
+                if (b != '\r') {
+                    if (buffer.size() >= maxBytes) {
+                        throw new IOException("HTTP request line exceeds maximum length");
+                    }
+                    buffer.write(b);
+                }
+            }
+            return buffer.toString(StandardCharsets.UTF_8);
         }
 
         private void handleApi(OutputStream out, String path) throws IOException {
@@ -290,7 +321,7 @@ public class DashboardServer {
                 // Return simple status
                 json = "{\"status\":\"ok\", \"robots\":" + DashboardServer.instance.getRobotsJson() + "}";
             } else if (path.equals("/api/config")) {
-                json = "{\"version\":\"2.2.0\", \"ws_port\":" + (port + 1) + "}";
+                json = "{\"version\":\"2.0.0\", \"ws_port\":" + (port + 1) + "}";
             } else {
                 String response = "HTTP/1.1 404 Not Found\r\n\r\n";
                 out.write(response.getBytes(StandardCharsets.UTF_8));
@@ -301,22 +332,23 @@ public class DashboardServer {
             String header = "HTTP/1.1 200 OK\r\n" +
                     "Content-Type: application/json\r\n" +
                     "Content-Length: " + bytes.length + "\r\n" +
-                    "Access-Control-Allow-Origin: *\r\n" +
+                    "X-Content-Type-Options: nosniff\r\n" +
                     "\r\n";
             out.write(header.getBytes(StandardCharsets.UTF_8));
             out.write(bytes);
         }
 
         private void handleStatic(OutputStream out) throws IOException {
-            // Determine WebSocket port (hacky but works for this integrated server)
             int wsPort = port + 1;
 
             String html = DASHBOARD_HTML.replace("{{WS_PORT}}", String.valueOf(wsPort));
             byte[] bytes = html.getBytes(StandardCharsets.UTF_8);
 
             String header = "HTTP/1.1 200 OK\r\n" +
-                    "Content-Type: text/html\r\n" +
+                    "Content-Type: text/html; charset=utf-8\r\n" +
                     "Content-Length: " + bytes.length + "\r\n" +
+                    "X-Content-Type-Options: nosniff\r\n" +
+                    "X-Frame-Options: DENY\r\n" +
                     "\r\n";
 
             out.write(header.getBytes(StandardCharsets.UTF_8));
@@ -386,23 +418,39 @@ public class DashboardServer {
                         }
                     };
 
+                    function addStatRow(parent, labelText, valueText) {
+                        const stat = document.createElement('div');
+                        stat.className = 'stat';
+                        const label = document.createElement('span');
+                        label.className = 'label';
+                        label.textContent = labelText;
+                        const val = document.createElement('span');
+                        val.className = 'value';
+                        val.textContent = valueText;
+                        stat.appendChild(label);
+                        stat.appendChild(val);
+                        parent.appendChild(stat);
+                    }
+
                     function updateUI() {
-                        robotsDiv.innerHTML = '';
+                        robotsDiv.replaceChildren();
                         for (const [id, data] of Object.entries(robotData)) {
                             const card = document.createElement('div');
                             card.className = 'card';
-                            let html = `<strong>${data.name}</strong><br>`;
-                            html += `<div class="stat"><span class="label">State</span><span class="value">${data.state}</span></div>`;
+                            const title = document.createElement('strong');
+                            title.textContent = String(data.name ?? id);
+                            card.appendChild(title);
+                            card.appendChild(document.createElement('br'));
+                            addStatRow(card, 'State', String(data.state ?? 'UNKNOWN'));
 
                             if (data.pose) {
-                                html += `<div class="stat"><span class="label">X</span><span class="value">${data.pose.x.toFixed(2)}</span></div>`;
-                                html += `<div class="stat"><span class="label">Y</span><span class="value">${data.pose.y.toFixed(2)}</span></div>`;
-                                html += `<div class="stat"><span class="label">θ</span><span class="value">${(data.pose.theta * 180 / Math.PI).toFixed(1)}°</span></div>`;
+                                addStatRow(card, 'X', Number(data.pose.x).toFixed(2));
+                                addStatRow(card, 'Y', Number(data.pose.y).toFixed(2));
+                                addStatRow(card, 'θ', (Number(data.pose.theta) * 180 / Math.PI).toFixed(1) + '°');
                             }
                             if (data.velocity) {
-                                html += `<div class="stat"><span class="label">V</span><span class="value">${data.velocity.linear.toFixed(2)} m/s</span></div>`;
+                                addStatRow(card, 'V', Number(data.velocity.linear).toFixed(2) + ' m/s');
                             }
-                            card.innerHTML = html;
                             robotsDiv.appendChild(card);
                         }
                     }

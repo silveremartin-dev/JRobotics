@@ -69,6 +69,9 @@ public class FederatedLearningCoordinator {
      * @param modelSize     size of the model weight vector
      */
     public FederatedLearningCoordinator(String coordinatorId, int modelSize) {
+        if (modelSize <= 0) {
+            throw new IllegalArgumentException("modelSize must be positive: " + modelSize);
+        }
         this.coordinatorId = coordinatorId;
         this.modelSize = modelSize;
         this.globalModel = new double[modelSize];
@@ -102,7 +105,7 @@ public class FederatedLearningCoordinator {
      * @param minParticipants minimum participants
      */
     public void setMinParticipants(int minParticipants) {
-        this.minParticipants = minParticipants;
+        this.minParticipants = Math.max(1, minParticipants);
     }
 
     /**
@@ -110,7 +113,7 @@ public class FederatedLearningCoordinator {
      *
      * @return copy of the global model
      */
-    public double[] getGlobalModel() {
+    public synchronized double[] getGlobalModel() {
         return globalModel.clone();
     }
 
@@ -119,7 +122,7 @@ public class FederatedLearningCoordinator {
      *
      * @param model the model weights
      */
-    public void setGlobalModel(double[] model) {
+    public synchronized void setGlobalModel(double[] model) {
         if (model == null || model.length != modelSize) {
             throw new IllegalArgumentException("Model size mismatch");
         }
@@ -139,16 +142,16 @@ public class FederatedLearningCoordinator {
      *
      * @return true if aggregation was performed, false if not enough participants
      */
-    public boolean aggregateAndUpdate() {
+    public synchronized boolean aggregateAndUpdate() {
         if (dsm == null) {
             logger.warn("DSM not configured");
             return false;
         }
 
-        // Gather all gradient updates
+        // Gather all valid gradient updates (reject non-finite or mismatched-length arrays)
         List<GradientUpdate> updates = gatherGradients();
 
-        if (updates.size() < minParticipants) {
+        if (updates.isEmpty() || updates.size() < minParticipants) {
             logger.debug("Not enough participants: {} < {}", updates.size(), minParticipants);
             return false;
         }
@@ -156,7 +159,7 @@ public class FederatedLearningCoordinator {
         // Compute average gradient
         double[] avgGradient = new double[modelSize];
         for (GradientUpdate update : updates) {
-            for (int i = 0; i < modelSize && i < update.gradients.length; i++) {
+            for (int i = 0; i < modelSize; i++) {
                 avgGradient[i] += update.gradients[i];
             }
         }
@@ -246,8 +249,17 @@ public class FederatedLearningCoordinator {
         for (DistributedEntry entry : entries) {
             try {
                 GradientUpdate update = mapper.convertValue(entry.value, GradientUpdate.class);
-                if (update != null && update.gradients != null) {
-                    updates.add(update);
+                if (update != null && update.gradients != null && update.gradients.length == modelSize) {
+                    boolean allFinite = true;
+                    for (double g : update.gradients) {
+                        if (!Double.isFinite(g)) {
+                            allFinite = false;
+                            break;
+                        }
+                    }
+                    if (allFinite) {
+                        updates.add(update);
+                    }
                 }
             } catch (IllegalArgumentException e) {
                 logger.warn("Failed to parse gradient from {}", entry.key);

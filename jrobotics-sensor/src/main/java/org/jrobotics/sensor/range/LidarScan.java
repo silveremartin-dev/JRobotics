@@ -31,6 +31,9 @@ public record LidarScan(
         double minRange,
         /** Maximum range in meters */
         double maxRange) {
+    public LidarScan {
+        points = points != null ? List.copyOf(points) : Collections.emptyList();
+    }
     /**
      * Creates an empty LIDAR scan.
      * 

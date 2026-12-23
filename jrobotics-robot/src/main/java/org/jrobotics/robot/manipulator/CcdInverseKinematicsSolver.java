@@ -93,14 +93,11 @@ public class CcdInverseKinematicsSolver implements InverseKinematicsSolver {
                 double angleTarget = Math.atan2(toTarget.y(), toTarget.x());
                 double diff = angleTarget - angleEE;
 
-                // Update joint angle
-                angles[i] += diff;
-
-                // Normalize to -PI to PI
-                while (angles[i] > Math.PI)
-                    angles[i] -= 2 * Math.PI;
-                while (angles[i] < -Math.PI)
-                    angles[i] += 2 * Math.PI;
+                // Update joint angle and normalize to [-PI, PI] safely
+                double updatedAngle = angles[i] + diff;
+                angles[i] = Double.isFinite(updatedAngle)
+                        ? Math.IEEEremainder(updatedAngle, 2.0 * Math.PI)
+                        : 0.0;
 
                 // Re-calculate end effector for next joint
             }

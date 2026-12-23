@@ -40,14 +40,14 @@ public class Swing2DVisualizer implements Visualizer {
     private final String title;
     private final int width;
     private final int height;
-    private double scale = 30.0; // pixels per meter
-    private double offsetX = 0;
-    private double offsetY = 0;
+    private volatile double scale = 30.0; // pixels per meter
+    private volatile double offsetX = 0;
+    private volatile double offsetY = 0;
 
-    private JFrame frame;
-    private SimulationPanel panel;
-    private PhysicsWorld currentWorld;
-    private boolean active = false;
+    private volatile JFrame frame;
+    private volatile SimulationPanel panel;
+    private volatile PhysicsWorld currentWorld;
+    private volatile boolean active = false;
 
     // Trail history
     private final List<Point2D.Double> trails = new CopyOnWriteArrayList<>();
@@ -202,12 +202,13 @@ public class Swing2DVisualizer implements Visualizer {
             // Draw grid
             drawGrid(g2d, centerX, centerY);
 
-            // Draw trails
+            // Draw trails (snapshot for thread safety)
             if (showTrails && !trails.isEmpty()) {
+                List<Point2D.Double> snapshot = List.copyOf(trails);
                 g2d.setColor(TRAIL_COLOR);
-                for (int i = 1; i < trails.size(); i++) {
-                    Point2D.Double p1 = trails.get(i - 1);
-                    Point2D.Double p2 = trails.get(i);
+                for (int i = 1; i < snapshot.size(); i++) {
+                    Point2D.Double p1 = snapshot.get(i - 1);
+                    Point2D.Double p2 = snapshot.get(i);
                     int x1 = centerX + (int) ((p1.x - offsetX) * scale);
                     int y1 = centerY - (int) ((p1.y - offsetY) * scale);
                     int x2 = centerX + (int) ((p2.x - offsetX) * scale);
@@ -231,7 +232,7 @@ public class Swing2DVisualizer implements Visualizer {
             g.setColor(GRID_COLOR);
             g.setStroke(new BasicStroke(1));
 
-            int gridSize = (int) scale; // 1 meter grid
+            int gridSize = Math.max(1, (int) scale); // 1 meter grid (guarded >= 1)
 
             // Vertical lines
             for (int x = cx % gridSize; x < getWidth(); x += gridSize) {

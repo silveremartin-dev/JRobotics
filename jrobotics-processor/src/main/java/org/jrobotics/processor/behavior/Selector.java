@@ -54,6 +54,7 @@ public class Selector implements BehaviorNode {
             Status status = children.get(currentIndex).execute(context);
             
             if (status == Status.SUCCESS) {
+                currentIndex = 0;
                 return Status.SUCCESS;
             } else if (status == Status.RUNNING) {
                 return Status.RUNNING;
@@ -63,6 +64,7 @@ public class Selector implements BehaviorNode {
             currentIndex++;
         }
         
+        currentIndex = 0;
         return Status.FAILURE;
     }
     

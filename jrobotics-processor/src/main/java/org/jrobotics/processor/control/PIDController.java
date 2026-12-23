@@ -44,6 +44,7 @@ public class PIDController {
     private double integral = 0;
     private double lastError = 0;
     private double lastMeasurement = 0;
+    private boolean initialized = false;
     private long lastTimeNs = 0;
     
     // Limits
@@ -94,6 +95,9 @@ public class PIDController {
      * @return control output
      */
     public double compute(double measurement, double dt) {
+        if (!Double.isFinite(measurement) || !Double.isFinite(dt)) {
+            return 0.0;
+        }
         double error = setpoint - measurement;
         
         // Proportional term
@@ -106,9 +110,9 @@ public class PIDController {
         }
         double iTerm = ki * integral;
         
-        // Derivative term (on measurement to avoid kick)
+        // Derivative term (on measurement to avoid kick; skip on first sample)
         double derivative = 0;
-        if (dt > 0) {
+        if (dt > 0 && initialized) {
             derivative = -(measurement - lastMeasurement) / dt;
             
             // Low-pass filter on derivative
@@ -122,6 +126,7 @@ public class PIDController {
         
         lastError = error;
         lastMeasurement = measurement;
+        initialized = true;
         
         // Compute and clamp output
         double output = pTerm + iTerm + dTerm;
@@ -183,6 +188,7 @@ public class PIDController {
         integral = 0;
         lastError = 0;
         lastMeasurement = 0;
+        initialized = false;
         lastTimeNs = 0;
         filteredDerivative = 0;
     }

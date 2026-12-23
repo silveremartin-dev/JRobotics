@@ -13,6 +13,8 @@ import org.jrobotics.actuator.AbstractActuator;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.concurrent.atomic.AtomicLong;
+
 /**
  * DC motor actuator implementation.
  * 
@@ -30,7 +32,7 @@ public class Motor extends AbstractActuator<MotorCommand> {
     
     private final boolean simulationMode;
     private volatile double targetSpeed = 0;
-    private volatile long encoderCount = 0;
+    private final AtomicLong encoderCount = new AtomicLong(0);
     
     // Encoder configuration
     private final int encoderTicksPerRevolution;
@@ -114,7 +116,7 @@ public class Motor extends AbstractActuator<MotorCommand> {
         double rpm = speed * maxRpm;
         double revolutions = rpm * (durationMs / 60000.0);
         long ticks = (long) (revolutions * encoderTicksPerRevolution);
-        encoderCount += ticks;
+        encoderCount.addAndGet(ticks);
     }
     
     @Override
@@ -131,7 +133,7 @@ public class Motor extends AbstractActuator<MotorCommand> {
     
     @Override
     public Object getFeedback() {
-        return new MotorFeedback(targetSpeed, getCurrentValue(), encoderCount, getDistanceTraveled());
+        return new MotorFeedback(targetSpeed, getCurrentValue(), encoderCount.get(), getDistanceTraveled());
     }
     
     /**
@@ -149,14 +151,14 @@ public class Motor extends AbstractActuator<MotorCommand> {
      * @return the encoder count
      */
     public long getEncoderCount() {
-        return encoderCount;
+        return encoderCount.get();
     }
     
     /**
      * Resets the encoder count to zero.
      */
     public void resetEncoder() {
-        encoderCount = 0;
+        encoderCount.set(0);
         logger.debug("[{}] Motor {} encoder reset", System.currentTimeMillis(), getId());
     }
     
@@ -168,7 +170,7 @@ public class Motor extends AbstractActuator<MotorCommand> {
     public double getDistanceTraveled() {
         if (encoderTicksPerRevolution <= 0) return 0.0;
         double circumference = Math.PI * wheelDiameter;
-        double revolutions = (double) encoderCount / encoderTicksPerRevolution;
+        double revolutions = (double) encoderCount.get() / encoderTicksPerRevolution;
         return revolutions * circumference;
     }
     

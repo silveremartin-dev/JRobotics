@@ -91,7 +91,8 @@ public class SwarmController extends AbstractProcessor<List<SwarmController.Neig
         List<Neighbor> allNeighbors = (neighbors != null) ? new java.util.ArrayList<>(neighbors) : new java.util.ArrayList<>();
 
         // Merge remote neighbors from DSM into the list if enabled
-        if (dsm != null && lastPosition != null && lastVelocity != null) {
+        if (dsm != null && lastPosition != null && lastPosition.length >= 2
+                && lastVelocity != null && lastVelocity.length >= 2) {
             List<DistributedEntry> entries = dsm.findEntries("swarm/");
             for (DistributedEntry entry : entries) {
                 // Skip self
@@ -102,8 +103,10 @@ public class SwarmController extends AbstractProcessor<List<SwarmController.Neig
                 try {
                     SwarmState remoteState = mapper.convertValue(entry.value, SwarmState.class);
 
-                    // Skip if data is invalid or missing
-                    if (remoteState == null || remoteState.position == null || remoteState.velocity == null) {
+                    // Skip if data is invalid or missing or self
+                    if (remoteState == null || swarmId.equals(remoteState.id)
+                            || remoteState.position == null || remoteState.position.length < 2
+                            || remoteState.velocity == null || remoteState.velocity.length < 2) {
                         continue;
                     }
 
@@ -148,13 +151,10 @@ public class SwarmController extends AbstractProcessor<List<SwarmController.Neig
         for (Neighbor n : neighbors) {
             double d = Math.sqrt(n.dx * n.dx + n.dy * n.dy);
             if (d > 0 && d < separationRadius) {
-                // Vector away from neighbor
-                double diffX = -n.dx / d; // Normalized
-                double diffY = -n.dy / d;
-
-                // Weight by distance
-                diffX /= d;
-                diffY /= d;
+                double safeD = Math.max(d, 1e-3);
+                // Vector away from neighbor, weighted inversely by distance
+                double diffX = -n.dx / (safeD * safeD);
+                double diffY = -n.dy / (safeD * safeD);
 
                 steerX += diffX;
                 steerY += diffY;

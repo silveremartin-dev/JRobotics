@@ -15,13 +15,16 @@ import org.jrobotics.core.Subscription;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
@@ -47,17 +50,18 @@ public class DefaultEventBus implements EventBus {
 
     private final Map<Class<? extends Event>, List<HandlerEntry<?>>> handlers;
     private final ExecutorService executor;
+    private final boolean ownsExecutor;
     private final AtomicBoolean running;
 
     /**
      * Constructs a new event bus with default settings.
      */
     public DefaultEventBus() {
-        this(Executors.newCachedThreadPool(r -> {
+        this(Executors.newFixedThreadPool(Math.max(2, Runtime.getRuntime().availableProcessors()), r -> {
             Thread t = new Thread(r, "EventBus-Worker");
             t.setDaemon(true);
             return t;
-        }));
+        }), true);
     }
 
     /**
@@ -66,8 +70,13 @@ public class DefaultEventBus implements EventBus {
      * @param executor the executor for async event dispatch
      */
     public DefaultEventBus(ExecutorService executor) {
+        this(executor, false);
+    }
+
+    private DefaultEventBus(ExecutorService executor, boolean ownsExecutor) {
         this.handlers = new ConcurrentHashMap<>();
         this.executor = Objects.requireNonNull(executor, "executor must not be null");
+        this.ownsExecutor = ownsExecutor;
         this.running = new AtomicBoolean(true);
         logger.info("[{}] EventBus initialized", System.currentTimeMillis());
     }
@@ -84,66 +93,75 @@ public class DefaultEventBus implements EventBus {
 
         HandlerEntry<T> entry = new HandlerEntry<>(eventType, handler, priority);
 
-        handlers.computeIfAbsent(eventType, k -> new CopyOnWriteArrayList<>())
-                .add(entry);
-
-        // Sort by priority (highest first)
-        handlers.get(eventType).sort((a, b) -> Integer.compare(b.priority, a.priority));
+        List<HandlerEntry<?>> list = handlers.computeIfAbsent(eventType, k -> new CopyOnWriteArrayList<>());
+        synchronized (list) {
+            list.add(entry);
+            list.sort((a, b) -> Integer.compare(b.priority, a.priority));
+        }
 
         logger.debug("[{}] Subscribed to {} with priority {}",
                 System.currentTimeMillis(), eventType.getSimpleName(), priority);
 
-        return new DefaultSubscription(entry, handlers.get(eventType));
+        return new DefaultSubscription(entry, list);
     }
 
     @Override
     public void publish(Event event) {
+        Objects.requireNonNull(event, "event must not be null");
         if (!running.get()) {
             logger.warn("[{}] EventBus is shutdown, ignoring event: {}",
                     System.currentTimeMillis(), event.getEventType());
             return;
         }
 
-        Objects.requireNonNull(event, "event must not be null");
-
-        executor.submit(() -> dispatchEvent(event));
+        try {
+            executor.submit(() -> dispatchEvent(event));
+        } catch (RejectedExecutionException e) {
+            logger.warn("[{}] EventBus rejected event during shutdown: {}",
+                    System.currentTimeMillis(), event.getEventType());
+        }
     }
 
     @Override
     public void publishSync(Event event) {
+        Objects.requireNonNull(event, "event must not be null");
         if (!running.get()) {
             logger.warn("[{}] EventBus is shutdown, ignoring event: {}",
                     System.currentTimeMillis(), event.getEventType());
             return;
         }
 
-        Objects.requireNonNull(event, "event must not be null");
         dispatchEvent(event);
     }
 
     @SuppressWarnings("unchecked")
     private void dispatchEvent(Event event) {
-        Class<?> eventClass = event.getClass();
+        Set<Class<?>> visited = new HashSet<>();
+        dispatchHierarchy(event.getClass(), event, visited);
+    }
 
-        // Dispatch to handlers of this exact type and all parent types
-        while (eventClass != null && Event.class.isAssignableFrom(eventClass)) {
-            List<HandlerEntry<?>> entryList = handlers.get(eventClass);
-
-            if (entryList != null) {
-                for (HandlerEntry<?> entry : entryList) {
-                    try {
-                        if (entry.active.get()) {
-                            ((Consumer<Event>) entry.handler).accept(event);
-                        }
-                    } catch (Exception e) {
-                        logger.error("[{}] Error dispatching event {} to handler: {}",
-                                System.currentTimeMillis(), event.getEventType(), e.getMessage(), e);
+    @SuppressWarnings("unchecked")
+    private void dispatchHierarchy(Class<?> type, Event event, Set<Class<?>> visited) {
+        if (type == null || !Event.class.isAssignableFrom(type) || !visited.add(type)) {
+            return;
+        }
+        List<HandlerEntry<?>> entryList = handlers.get(type);
+        if (entryList != null) {
+            for (HandlerEntry<?> entry : entryList) {
+                try {
+                    if (entry.active.get()) {
+                        ((Consumer<Event>) entry.handler).accept(event);
                     }
+                } catch (Exception e) {
+                    logger.error("[{}] Error dispatching event {} to handler: {}",
+                            System.currentTimeMillis(), event.getEventType(), e.getMessage(), e);
                 }
             }
-
-            eventClass = eventClass.getSuperclass();
         }
+        for (Class<?> iface : type.getInterfaces()) {
+            dispatchHierarchy(iface, event, visited);
+        }
+        dispatchHierarchy(type.getSuperclass(), event, visited);
     }
 
     @Override
@@ -169,16 +187,18 @@ public class DefaultEventBus implements EventBus {
             logger.info("[{}] Shutting down EventBus", System.currentTimeMillis());
             clearAllSubscriptions();
 
-            executor.shutdown();
-            try {
-                if (!executor.awaitTermination(DEFAULT_SHUTDOWN_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+            if (ownsExecutor) {
+                executor.shutdown();
+                try {
+                    if (!executor.awaitTermination(DEFAULT_SHUTDOWN_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+                        executor.shutdownNow();
+                        logger.warn("[{}] EventBus executor did not terminate gracefully",
+                                System.currentTimeMillis());
+                    }
+                } catch (InterruptedException e) {
                     executor.shutdownNow();
-                    logger.warn("[{}] EventBus executor did not terminate gracefully",
-                            System.currentTimeMillis());
+                    Thread.currentThread().interrupt();
                 }
-            } catch (InterruptedException e) {
-                executor.shutdownNow();
-                Thread.currentThread().interrupt();
             }
 
             logger.info("[{}] EventBus shutdown complete", System.currentTimeMillis());

@@ -67,6 +67,12 @@ public class LidarSensor extends AbstractSensor<LidarScan> {
     public LidarSensor(String id, String name, int pointsPerScan,
             double minRange, double maxRange, boolean simulationMode) {
         super(id, name, "m");
+        if (pointsPerScan <= 0) {
+            throw new IllegalArgumentException("pointsPerScan must be positive: " + pointsPerScan);
+        }
+        if (!Double.isFinite(minRange) || !Double.isFinite(maxRange) || maxRange <= 0 || minRange < 0 || minRange >= maxRange) {
+            throw new IllegalArgumentException("Invalid range bounds: [" + minRange + ", " + maxRange + "]");
+        }
         this.pointsPerScan = pointsPerScan;
         this.angularResolution = (2.0 * Math.PI) / pointsPerScan;
         this.minRange = minRange;
@@ -133,11 +139,11 @@ public class LidarSensor extends AbstractSensor<LidarScan> {
         double cosA = Math.cos(azimuth);
         double sinA = Math.sin(azimuth);
 
-        // Calculate intersection with room walls
-        double distX = (cosA > 0) ? roomWidth / 2 / cosA : -roomWidth / 2 / cosA;
-        double distY = (sinA > 0) ? roomLength / 2 / sinA : -roomLength / 2 / sinA;
+        // Calculate intersection with room walls (guard near-zero sin/cos)
+        double distX = Math.abs(cosA) < 1e-9 ? Double.POSITIVE_INFINITY : (roomWidth / 2.0) / Math.abs(cosA);
+        double distY = Math.abs(sinA) < 1e-9 ? Double.POSITIVE_INFINITY : (roomLength / 2.0) / Math.abs(sinA);
 
-        return Math.min(Math.abs(distX), Math.abs(distY));
+        return Math.min(distX, distY);
     }
 
     /**

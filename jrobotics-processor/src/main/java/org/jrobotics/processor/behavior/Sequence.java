@@ -54,6 +54,7 @@ public class Sequence implements BehaviorNode {
             Status status = children.get(currentIndex).execute(context);
             
             if (status == Status.FAILURE) {
+                currentIndex = 0;
                 return Status.FAILURE;
             } else if (status == Status.RUNNING) {
                 return Status.RUNNING;
@@ -63,6 +64,7 @@ public class Sequence implements BehaviorNode {
             currentIndex++;
         }
         
+        currentIndex = 0;
         return Status.SUCCESS;
     }
     

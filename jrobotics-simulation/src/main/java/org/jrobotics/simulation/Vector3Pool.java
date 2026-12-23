@@ -11,6 +11,7 @@ package org.jrobotics.simulation;
 
 import org.jrobotics.core.math.Vector3;
 import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Object pool for Vector3 to reduce garbage collection pressure.
@@ -64,7 +65,7 @@ public final class Vector3Pool {
         } else {
             v.set(0, 0, 0);
         }
-        v.inUse = true;
+        v.inUse.set(true);
         return v;
     }
 
@@ -77,7 +78,7 @@ public final class Vector3Pool {
             v = new MutableVector3();
         }
         v.set(x, y, z);
-        v.inUse = true;
+        v.inUse.set(true);
         return v;
     }
 
@@ -85,8 +86,7 @@ public final class Vector3Pool {
      * Releases a vector back to the pool.
      */
     public static void release(MutableVector3 v) {
-        if (v != null && v.inUse) {
-            v.inUse = false;
+        if (v != null && v.inUse.compareAndSet(true, false)) {
             pool.offer(v);
         }
     }
@@ -103,7 +103,7 @@ public final class Vector3Pool {
      */
     public static final class MutableVector3 {
         private double x, y, z;
-        private volatile boolean inUse = false;
+        private final AtomicBoolean inUse = new AtomicBoolean(false);
 
         public MutableVector3() {
         }

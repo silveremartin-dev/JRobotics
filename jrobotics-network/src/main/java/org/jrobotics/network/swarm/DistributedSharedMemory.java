@@ -13,6 +13,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.jrobotics.core.Lifecycle;
 import org.jrobotics.core.LifecycleException;
 import org.jrobotics.core.LifecycleState;
+import org.jrobotics.core.concurrent.RobotExecutors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -103,7 +104,11 @@ public class DistributedSharedMemory implements Lifecycle {
         transport.start();
 
         // Start periodic broadcaster for owned keys (heartbeat/sync)
-        broadcaster = Executors.newSingleThreadScheduledExecutor();
+        broadcaster = Executors.newSingleThreadScheduledExecutor(r -> {
+            Thread t = new Thread(r, "DSM-Broadcaster-" + nodeId);
+            t.setDaemon(true);
+            return t;
+        });
         broadcaster.scheduleAtFixedRate(this::broadcastOwnedKeys, 1000, 1000, TimeUnit.MILLISECONDS);
 
         state = LifecycleState.RUNNING;
@@ -131,13 +136,13 @@ public class DistributedSharedMemory implements Lifecycle {
     @Override
     public void pause() {
         if (state == LifecycleState.RUNNING) {
-            state = LifecycleState.STOPPED;
+            state = LifecycleState.PAUSED;
         }
     }
 
     @Override
     public void resume() {
-        if (state == LifecycleState.STOPPED) {
+        if (state == LifecycleState.PAUSED) {
             state = LifecycleState.RUNNING;
         }
     }
@@ -279,7 +284,6 @@ public class DistributedSharedMemory implements Lifecycle {
         private final String groupAddress;
         private MulticastSocket socket;
         private InetAddress group;
-        private Thread listenerThread;
         private volatile boolean active = false;
         private java.util.function.Consumer<String> handler;
 
@@ -304,9 +308,7 @@ public class DistributedSharedMemory implements Lifecycle {
         @Override
         public void start() {
             active = true;
-            listenerThread = new Thread(this::listenLoop, "DSM-UDP-Listener");
-            listenerThread.setDaemon(true);
-            listenerThread.start();
+            RobotExecutors.backgroundPool().execute(this::listenLoop);
         }
 
         @Override

@@ -9,17 +9,27 @@
  */
 package org.jrobotics.network.ota;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.io.*;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URI;
 import java.net.URL;
-import java.nio.file.*;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.util.concurrent.*;
+import java.util.Locale;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * Over-The-Air (OTA) Update Manager for robot firmware.
@@ -47,11 +57,20 @@ import java.util.concurrent.*;
 public class OTAUpdateManager {
 
     private static final Logger logger = LoggerFactory.getLogger(OTAUpdateManager.class);
+    private static final int MAX_METADATA_BYTES = 1024 * 1024; // 1 MB
+    private static final long MAX_FIRMWARE_BYTES = 100L * 1024 * 1024; // 100 MB
+    private static final int CONNECT_TIMEOUT_MS = 10_000;
+    private static final int READ_TIMEOUT_MS = 30_000;
 
     private final String currentVersion;
     private final String updateServerUrl;
     private final Path firmwareDirectory;
-    private final ExecutorService executor = Executors.newSingleThreadExecutor();
+    private final ObjectMapper mapper = new ObjectMapper();
+    private final ExecutorService executor = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "OTA-Update-Worker");
+        t.setDaemon(true);
+        return t;
+    });
 
     private volatile UpdateStatus status = UpdateStatus.IDLE;
     private volatile double downloadProgress = 0;
@@ -90,32 +109,30 @@ public class OTAUpdateManager {
                 status = UpdateStatus.CHECKING;
                 notifyListener("Checking for updates...");
 
-                URL url = URI.create(updateServerUrl + "/version.json").toURL();
+                URI uri = URI.create(updateServerUrl + "/version.json");
+                validateUpdateUri(uri);
+                URL url = uri.toURL();
                 HttpURLConnection conn = (HttpURLConnection) url.openConnection();
                 conn.setRequestMethod("GET");
-                conn.setConnectTimeout(10000);
-                conn.setReadTimeout(10000);
+                conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
+                conn.setReadTimeout(READ_TIMEOUT_MS);
 
                 int responseCode = conn.getResponseCode();
-                if (responseCode != 200) {
+                if (responseCode != HttpURLConnection.HTTP_OK) {
                     status = UpdateStatus.IDLE;
                     return null;
                 }
 
-                // Parse version info (simplified)
-                try (BufferedReader reader = new BufferedReader(new InputStreamReader(conn.getInputStream()))) {
-                    StringBuilder response = new StringBuilder();
-                    String line;
-                    while ((line = reader.readLine()) != null) {
-                        response.append(line);
+                try (InputStream in = conn.getInputStream()) {
+                    byte[] payload = in.readNBytes(MAX_METADATA_BYTES + 1);
+                    if (payload.length > MAX_METADATA_BYTES) {
+                        throw new IOException("Update metadata exceeds maximum allowed size");
                     }
-
-                    // Simple JSON parsing (in production, use Jackson)
-                    String json = response.toString();
-                    String version = extractJsonValue(json, "version");
-                    String downloadUrl = extractJsonValue(json, "downloadUrl");
-                    String checksum = extractJsonValue(json, "checksum");
-                    String releaseNotes = extractJsonValue(json, "releaseNotes");
+                    JsonNode root = mapper.readTree(payload);
+                    String version = root.path("version").asText(null);
+                    String downloadUrl = root.path("downloadUrl").asText(null);
+                    String checksum = root.path("checksum").asText(null);
+                    String releaseNotes = root.path("releaseNotes").asText(null);
 
                     if (version != null && isNewerVersion(version, currentVersion)) {
                         UpdateInfo info = new UpdateInfo(version, downloadUrl, checksum, releaseNotes);
@@ -233,10 +250,44 @@ public class OTAUpdateManager {
         }
     }
 
+    private void validateUpdateUri(URI uri) throws IOException {
+        if (uri == null || uri.getScheme() == null || uri.getHost() == null) {
+            throw new IOException("Invalid update URI: " + uri);
+        }
+        String scheme = uri.getScheme().toLowerCase(Locale.ROOT);
+        URI baseUri = URI.create(updateServerUrl);
+        if (!"https".equals(scheme)) {
+            boolean isLocalDev = "http".equals(scheme)
+                    && ("localhost".equalsIgnoreCase(uri.getHost()) || "127.0.0.1".equals(uri.getHost()));
+            if (!isLocalDev) {
+                throw new IOException("Insecure OTA protocol rejected (HTTPS required): " + uri);
+            }
+        }
+        if (baseUri.getHost() != null && !baseUri.getHost().equalsIgnoreCase(uri.getHost())) {
+            throw new IOException("OTA download host mismatch (SSRF blocked): " + uri.getHost());
+        }
+    }
+
     private boolean downloadFile(String urlStr, Path destination) throws IOException {
-        URL url = URI.create(urlStr).toURL();
+        if (urlStr == null || urlStr.isBlank()) {
+            throw new IOException("Download URL must not be empty");
+        }
+        URI uri = URI.create(urlStr);
+        validateUpdateUri(uri);
+        URL url = uri.toURL();
         HttpURLConnection conn = (HttpURLConnection) url.openConnection();
-        int contentLength = conn.getContentLength();
+        conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
+        conn.setReadTimeout(READ_TIMEOUT_MS);
+
+        int responseCode = conn.getResponseCode();
+        if (responseCode != HttpURLConnection.HTTP_OK) {
+            throw new IOException("Download failed with HTTP status " + responseCode);
+        }
+
+        long contentLength = conn.getContentLengthLong();
+        if (contentLength > MAX_FIRMWARE_BYTES) {
+            throw new IOException("Firmware image exceeds maximum allowed size: " + contentLength);
+        }
 
         try (InputStream in = conn.getInputStream();
                 OutputStream out = Files.newOutputStream(destination)) {
@@ -246,8 +297,11 @@ public class OTAUpdateManager {
             long totalRead = 0;
 
             while ((bytesRead = in.read(buffer)) != -1) {
-                out.write(buffer, 0, bytesRead);
                 totalRead += bytesRead;
+                if (totalRead > MAX_FIRMWARE_BYTES) {
+                    throw new IOException("Firmware download exceeded maximum size limit");
+                }
+                out.write(buffer, 0, bytesRead);
 
                 if (contentLength > 0) {
                     downloadProgress = (double) totalRead / contentLength;
@@ -282,7 +336,9 @@ public class OTAUpdateManager {
                 hexString.append(hex);
             }
 
-            return hexString.toString().equalsIgnoreCase(expectedChecksum.trim());
+            byte[] actualBytes = hexString.toString().toLowerCase(Locale.ROOT).getBytes(StandardCharsets.UTF_8);
+            byte[] expectedBytes = expectedChecksum.trim().toLowerCase(Locale.ROOT).getBytes(StandardCharsets.UTF_8);
+            return MessageDigest.isEqual(actualBytes, expectedBytes);
 
         } catch (NoSuchAlgorithmException | IOException e) {
             logger.error("Checksum verification error", e);
@@ -319,18 +375,6 @@ public class OTAUpdateManager {
         }
 
         return remoteParts.length > localParts.length;
-    }
-
-    private String extractJsonValue(String json, String key) {
-        String pattern = "\"" + key + "\":\"";
-        int start = json.indexOf(pattern);
-        if (start == -1)
-            return null;
-        start += pattern.length();
-        int end = json.indexOf("\"", start);
-        if (end == -1)
-            return null;
-        return json.substring(start, end);
     }
 
     private void notifyListener(String message) {

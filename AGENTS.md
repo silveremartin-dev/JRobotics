@@ -51,19 +51,19 @@ The codebase is organized into strict, decoupled layers. Agents must respect mod
 
 ### Module Responsibilities
 
-1. **`jrobotics-core`**: Base abstractions (`Robot`, `Component`, `Lifecycle`, `EventBus`, `RobotExecutors`, `I18n`, `Pose2D`, `Vector3`).
-2. **`jrobotics-hal`**: Hardware Abstraction Layer for GPIO, I2C, SPI, UART, with `VirtualHalProvider` for mock execution.
-3. **`jrobotics-sensor`**: Sensor drivers (LiDAR, IMU, Encoders, Ultrasonic, GPS, Vosk speech) and state filters (`KalmanFilter1D`, `ExtendedKalmanFilter`, `ComplementaryFilter`).
-4. **`jrobotics-actuator`**: Motion controllers (DC, Stepper, Brushless ESCs, Servos, `ServoBank`) and closed-loop feedback (`PidController`).
-5. **`jrobotics-processor`**: Navigation (`AStarPathPlanner`, `DWA`, `RRT`), SLAM (`FastSLAMProcessor`, `OccupancyGridSLAM`), Deep Learning (`DeepLearningProcessor`), RL (`DQNAgent`, `PPOAgent`), and Behavior Trees.
-6. **`jrobotics-simulation`**: Real-time physics engine, zero-allocation vector pooling (`Vector3Pool`), visualizers (Console ASCII, Swing, JavaFX, JMonkeyEngine 3D).
-7. **`jrobotics-network`**: Hardened TCP/UDP JSON messaging, TLS 1.3 encryption, constant-time token auth (`AuthenticationService`), Swarm DSM, secure OTA (`OTAUpdateManager`), WebSocket dashboard.
-8. **`jrobotics-robot`**: Pre-built kinematics assemblies (`DifferentialDriveRobot`, `RoboticArm` with CCD IK solver, TurtleBot3/Create3 adapters).
-9. **`jrobotics-bridge`**: External ecosystem connectors (ROS 2 DDS bridge, MQTT, AWS/Azure IoT).
-10. **`jrobotics-cli`**: Command-line diagnostic and monitoring tools.
-11. **`jrobotics-editor`**: Visual UI for configuring behavior trees and robot graphs.
+1. **`jrobotics-core`**: Base abstractions (`Robot`, `Component`, `AbstractComponent`, `Lifecycle`, `EventBus`, `DefaultEventBus`, `RobotExecutors`, `I18n`, `Vector3`, `DenavitHartenberg`).
+2. **`jrobotics-hal`**: Hardware Abstraction Layer for GPIO, I2C, SPI, UART (`Pi4JProvider` and `SimulatedHalProvider` for mock execution).
+3. **`jrobotics-sensor`**: Sensor drivers (`LidarSensor`, `ImuSensor`, `UltrasonicSensor`, `DS18B20`, `OpenCVCamera`, `VoskVoiceSensor`) and state filters (`KalmanFilter1D`, `ExtendedKalmanFilter`, `ComplementaryFilter`, `ParticleFilter`).
+4. **`jrobotics-actuator`**: Motion actuators (`Motor`, `MotorCommand`, `Servo`, `ServoCommand`, `ServoBank`, `AbstractServoBank`) with emergency stop interlocks.
+5. **`jrobotics-processor`**: Closed-loop control (`PIDController`), navigation (`AStarPathPlanner`, `DynamicWindowApproach`, `RRTPathPlanner`, `Pose2D`), SLAM (`FastSLAMProcessor`, `OccupancyGridSLAM`), Deep Learning (`DeepLearningProcessor`, `ObjectDetectionProcessor`), RL (`DQNAgent`, `PPOAgent`), Behavior Trees, and Swarm/Federated Learning.
+6. **`jrobotics-simulation`**: Physics world (`PhysicsWorld`, `DefaultPhysicsEngine`, `SimulationRunner`), zero-allocation pooling (`Vector3Pool`), spatial indices (`Quadtree`, `Octree`), and visualizers (`ConsoleVisualizer`, `Swing2DVisualizer`, `JavaFX2DVisualizer`, `JMonkey3DVisualizer`).
+7. **`jrobotics-network`**: Hardened TCP/UDP JSON messaging (`TcpServer`, `TcpClient`, `UdpPeerNode`), TLS 1.3 (`TLSConfig`, `SecureTransport`), PBKDF2 + constant-time RBAC (`AuthenticationService`, `RBACManager`), Swarm DSM (`DistributedSharedMemory`), secure OTA (`OTAUpdateManager`), and WebSocket dashboard (`DashboardServer`).
+8. **`jrobotics-robot`**: Robot assemblies (`DifferentialDriveRobot`, `RoboticArm` with `CcdInverseKinematicsSolver`, `HumanoidRobot`, `WalkingEngine`, and TurtleBot3/Create3/Arduino/RaspberryPi adapters).
+9. **`jrobotics-bridge`**: External ecosystem connectors (`Ros2Bridge`, `MqttBridge`, `DigitalTwinAgent`).
+10. **`jrobotics-cli`**: Command-line diagnostic and monitoring tool (`JRobotCLI`).
+11. **`jrobotics-editor`**: JavaFX visual designer (`RobotEditor`).
 12. **`jrobotics-benchmark`**: JMH microbenchmarks for latency and throughput measurement.
-13. **`jrobotics-demo`**: Integration showcases and end-to-end examples.
+13. **`jrobotics-demo`**: Integration showcases (`DashboardDemo`, `VisualSimulationDemo`, `Visual3DDemo`, `RobotDemo`, `DigitalTwinDemo`).
 
 ---
 
@@ -136,7 +136,7 @@ CREATED ──► INITIALIZED ──► STARTED ──► RUNNING ──► PAUS
 - In `destroy()` / `stop()`, always release hardware descriptors, sockets, threads, and memory pools cleanly.
 
 ### 4.3 Concurrency & Thread Safety
-- **No Unmanaged Threads:** NEVER spawn raw `new Thread()` instances. Always acquire executors via `RobotExecutors` (e.g., `RobotExecutors.sensorExecutor()`, `actuatorExecutor()`, `scheduledExecutor()`).
+- **No Unmanaged Threads:** NEVER spawn raw `new Thread()` instances. Always acquire executors via `RobotExecutors` (e.g., `RobotExecutors.sensorPool(n)`, `controlPool()`, `backgroundPool()`, `scheduledPool(n)`).
 - **Event Bus:** Use `EventBus.publishAsync()` for non-blocking telemetry and event distribution. Handlers must be non-blocking or delegate heavy compute to worker pools.
 - **Shared State:** Synchronize concurrent state using atomics (`AtomicBoolean`, `AtomicReference`, `DoubleAdder`), lock-free ring buffers, or fine-grained locks.
 

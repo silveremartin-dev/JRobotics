@@ -88,10 +88,10 @@ public class DynamicWindowApproach {
             Vector3 goalPos, List<Vector3> obstacles) {
 
         // Dynamic window limits based on kinematic constraints
-        double minV = Math.max(0, currentV - maxAccel * simDt);
-        double maxVLimit = Math.min(maxV, currentV + maxAccel * simDt);
-        double minW = Math.max(-maxW, currentW - maxAngAccel * simDt);
-        double maxWLimit = Math.min(maxW, currentW + maxAngAccel * simDt);
+        double minV = Math.max(0, Math.min(maxV, currentV - maxAccel * simDt));
+        double maxVLimit = Math.max(minV, Math.min(maxV, currentV + maxAccel * simDt));
+        double minW = Math.max(-maxW, Math.min(maxW, currentW - maxAngAccel * simDt));
+        double maxWLimit = Math.max(minW, Math.min(maxW, currentW + maxAngAccel * simDt));
 
         double bestV = 0, bestW = 0;
         double bestScore = Double.NEGATIVE_INFINITY;
@@ -118,10 +118,10 @@ public class DynamicWindowApproach {
                 // Score trajectory
                 double heading = computeHeadingScore(
                         endState[0], endState[1], endState[2], goalPos);
-                double velScore = v / maxV;
+                double velScore = maxV > 0 ? (v / maxV) : 0.0;
 
                 double score = headingWeight * heading +
-                        clearanceWeight * clearance / 5.0 +
+                        clearanceWeight * (clearance / 5.0) +
                         velocityWeight * velScore;
 
                 if (score > bestScore) {
@@ -147,7 +147,11 @@ public class DynamicWindowApproach {
 
     private double computeClearance(double x, double y, double theta,
             double v, double w, List<Vector3> obstacles) {
-        double minDist = Double.MAX_VALUE;
+        final double maxClearance = 5.0;
+        if (obstacles == null || obstacles.isEmpty()) {
+            return maxClearance;
+        }
+        double minDist = maxClearance;
 
         double simX = x, simY = y, simTheta = theta;
         for (double t = 0; t < simTime; t += simDt) {
@@ -156,6 +160,7 @@ public class DynamicWindowApproach {
             simTheta += w * simDt;
 
             for (Vector3 obs : obstacles) {
+                if (obs == null) continue;
                 double dx = obs.x() - simX;
                 double dy = obs.y() - simY;
                 double dist = Math.sqrt(dx * dx + dy * dy);
@@ -173,11 +178,10 @@ public class DynamicWindowApproach {
     }
 
     private double normalizeAngle(double angle) {
-        while (angle > Math.PI)
-            angle -= 2 * Math.PI;
-        while (angle < -Math.PI)
-            angle += 2 * Math.PI;
-        return angle;
+        if (!Double.isFinite(angle)) {
+            return 0.0;
+        }
+        return Math.IEEEremainder(angle, 2.0 * Math.PI);
     }
 
     // Setters for configuration

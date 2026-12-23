@@ -12,10 +12,13 @@ package org.jrobotics.network.security;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import javax.crypto.SecretKeyFactory;
+import javax.crypto.spec.PBEKeySpec;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
+import java.security.spec.InvalidKeySpecException;
 import java.util.Base64;
 
 /**
@@ -34,6 +37,10 @@ public class AuthenticationService {
 
     private static final Logger logger = LoggerFactory.getLogger(AuthenticationService.class);
     private static final long DEFAULT_TOKEN_EXPIRY_MS = 3600000; // 1 hour
+    private static final String PBKDF2_PREFIX = "pbkdf2$";
+    private static final int PBKDF2_ITERATIONS = 120_000;
+    private static final int PBKDF2_KEY_BITS = 256;
+    private static final int SALT_BYTES = 16;
 
     private final RBACManager rbacManager;
     private final SecureRandom secureRandom = new SecureRandom();
@@ -55,10 +62,18 @@ public class AuthenticationService {
      * @return authentication result
      */
     public AuthResult authenticate(String username, String password) {
-        String passwordHash = hashPassword(password);
-        RBACManager.User user = rbacManager.authenticate(username, passwordHash);
+        if (username == null || password == null) {
+            return new AuthResult(false, null, null, "Invalid credentials");
+        }
+        RBACManager.User user = rbacManager.getUser(username);
+        if (user == null || user.getPasswordHash() == null) {
+            // Perform dummy KDF work to mitigate user-enumeration timing side-channels
+            verifyPassword(password, hashPassword("dummy-constant-time-pad"));
+            logger.warn("Authentication failed for user: {}", username);
+            return new AuthResult(false, null, null, "Invalid credentials");
+        }
 
-        if (user == null) {
+        if (!verifyPassword(password, user.getPasswordHash())) {
             logger.warn("Authentication failed for user: {}", username);
             return new AuthResult(false, null, null, "Invalid credentials");
         }
@@ -83,11 +98,15 @@ public class AuthenticationService {
             return false;
         }
         RBACManager.User user = rbacManager.getUser(username);
-        if (user == null || !user.isTokenValid() || user.getToken() == null) {
+        if (user == null || !user.isTokenValid()) {
+            return false;
+        }
+        String storedToken = user.getToken();
+        if (storedToken == null) {
             return false;
         }
 
-        byte[] expected = user.getToken().getBytes(StandardCharsets.UTF_8);
+        byte[] expected = storedToken.getBytes(StandardCharsets.UTF_8);
         byte[] actual = token.getBytes(StandardCharsets.UTF_8);
         return MessageDigest.isEqual(expected, actual);
     }
@@ -132,25 +151,66 @@ public class AuthenticationService {
     }
 
     /**
-     * Hashes a password using SHA-256.
+     * Hashes a password using salted PBKDF2WithHmacSHA256.
      *
      * @param password the plain-text password
-     * @return the hex-encoded hash
+     * @return the salted encoded hash
      */
     public String hashPassword(String password) {
-        try {
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            byte[] hash = digest.digest(password.getBytes(StandardCharsets.UTF_8));
-            StringBuilder hexString = new StringBuilder();
-            for (byte b : hash) {
-                String hex = Integer.toHexString(0xff & b);
-                if (hex.length() == 1)
-                    hexString.append('0');
-                hexString.append(hex);
+        if (password == null) {
+            throw new IllegalArgumentException("Password must not be null");
+        }
+        byte[] salt = new byte[SALT_BYTES];
+        secureRandom.nextBytes(salt);
+        byte[] derived = pbkdf2(password.toCharArray(), salt, PBKDF2_ITERATIONS, PBKDF2_KEY_BITS);
+        return PBKDF2_PREFIX
+                + Base64.getEncoder().encodeToString(salt)
+                + "$"
+                + Base64.getEncoder().encodeToString(derived);
+    }
+
+    /**
+     * Verifies a plain-text password against a stored salted PBKDF2 hash in constant time.
+     *
+     * @param password   the plain-text password
+     * @param storedHash the stored hash
+     * @return true if the password matches
+     */
+    public boolean verifyPassword(String password, String storedHash) {
+        if (password == null || storedHash == null) {
+            return false;
+        }
+        if (storedHash.startsWith(PBKDF2_PREFIX)) {
+            String[] parts = storedHash.substring(PBKDF2_PREFIX.length()).split("\\$");
+            if (parts.length != 2) {
+                return false;
             }
-            return hexString.toString();
-        } catch (NoSuchAlgorithmException e) {
-            throw new RuntimeException("SHA-256 not available", e);
+            try {
+                byte[] salt = Base64.getDecoder().decode(parts[0]);
+                byte[] expected = Base64.getDecoder().decode(parts[1]);
+                byte[] actual = pbkdf2(password.toCharArray(), salt, PBKDF2_ITERATIONS, expected.length * 8);
+                return MessageDigest.isEqual(expected, actual);
+            } catch (IllegalArgumentException e) {
+                return false;
+            }
+        }
+        // Fallback for legacy pre-hashed credentials
+        byte[] expected = storedHash.getBytes(StandardCharsets.UTF_8);
+        byte[] actual = password.getBytes(StandardCharsets.UTF_8);
+        return MessageDigest.isEqual(expected, actual);
+    }
+
+    private byte[] pbkdf2(char[] password, byte[] salt, int iterations, int keyBits) {
+        try {
+            PBEKeySpec spec = new PBEKeySpec(password, salt, iterations, keyBits);
+            try {
+                SecretKeyFactory skf = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256");
+                return skf.generateSecret(spec).getEncoded();
+            } finally {
+                spec.clearPassword();
+            }
+        } catch (NoSuchAlgorithmException | InvalidKeySpecException e) {
+            throw new IllegalStateException("PBKDF2WithHmacSHA256 not available", e);
         }
     }
 

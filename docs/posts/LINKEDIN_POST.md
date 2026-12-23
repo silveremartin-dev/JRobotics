@@ -20,7 +20,7 @@ For the past several months, I’ve been architecting and engineering **JRobotic
 While C++ and Python dominate the robotics ecosystem, modern Java (Java 21 LTS) provides an incredible balance of memory safety, high-throughput concurrency, native thread orchestration, and cross-platform flexibility — from Raspberry Pi edge nodes to cloud digital twins.
 
 🔍 **What makes JRobotics v2 unique?**
-The framework spans **14 modular packages** (~25,000 LOC, 214+ classes, 100% test pass rate):
+The framework spans **14 modular packages** (~27,500 LOC, 214 Java files, 100% test pass rate):
 
 🧠 **Autonomous AI & Navigation:**
 • **SLAM**: FastSLAM 2.0 (Rao-Blackwellized Particle Filter) & 2D Occupancy Grid Mapping.
@@ -73,7 +73,7 @@ Ces derniers mois, j'ai conçu et développé **JRobotics**, une plateforme open
 Avec Java 21 LTS (Virtual Threads, Records, Pattern Matching), on bénéficie du compromis idéal entre sécurité mémoire, débit de calcul élevé, concurrence robuste et portabilité multiplateforme — du Raspberry Pi aux serveurs de simulation 3D.
 
 🔍 **JRobotics v2 en quelques chiffres et fonctionnalités clés :**
-• **14 modules Maven**, 214+ classes Java, ~25 000 lignes de code et 100% de couverture de tests validée.
+• **14 modules Maven**, 214 fichiers Java, ~27 500 lignes de code et 100 % des tests validés.
 • **Navigation & SLAM** : FastSLAM 2.0, Occupancy Grid 2D, planification A* optimisée, et Dynamic Window Approach (DWA).
 • **IA Embarquée & Vision** : Intégration DJL (PyTorch/TensorFlow), détection d'objets YOLO/SSD, reconnaissance vocale hors-ligne Vosk, et agents RL (DQN, PPO).
 • **Cinématique & Bras Manipulateur** : Solveur de cinématique inverse CCD (Cyclic Coordinate Descent) et régulateurs PID industriels.

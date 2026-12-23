@@ -18,6 +18,15 @@ if ! command -v mvn &> /dev/null; then
     exit 1
 fi
 
+if [ ! -d "jrobotics-demo/target/classes" ]; then
+    echo "Building project..."
+    mvn install -DskipTests -pl jrobotics-demo -am -q
+    if [ $? -ne 0 ]; then
+        echo "ERROR: Build failed."
+        exit 1
+    fi
+fi
+
 echo "Starting Dashboard Server..."
 echo "Access the dashboard at http://localhost:8080"
 echo ""

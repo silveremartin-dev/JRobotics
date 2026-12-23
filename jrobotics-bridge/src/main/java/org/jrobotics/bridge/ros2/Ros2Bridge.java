@@ -40,11 +40,12 @@ public class Ros2Bridge implements RoboticsBridge {
     private static final Logger logger = LoggerFactory.getLogger(Ros2Bridge.class);
 
     private final String nodeName; // e.g. "jrobotics_bridge"
-    private LifecycleState state = LifecycleState.CREATED;
+    private volatile LifecycleState state = LifecycleState.CREATED;
     private final Map<String, List<Consumer<?>>> subscribers = new ConcurrentHashMap<>();
+    private final Map<String, id.jrosclient.TopicSubmissionPublisher<Message>> publishers = new ConcurrentHashMap<>();
 
     private JRos2Client client;
-    private boolean connected = false;
+    private volatile boolean connected = false;
 
     public Ros2Bridge(String nodeName) {
         this.nodeName = nodeName;
@@ -81,6 +82,13 @@ public class Ros2Bridge implements RoboticsBridge {
 
     @Override
     public void stop() throws LifecycleException {
+        for (id.jrosclient.TopicSubmissionPublisher<Message> pub : publishers.values()) {
+            try {
+                pub.close();
+            } catch (Exception ignored) {
+            }
+        }
+        publishers.clear();
         if (client != null) {
             try {
                 // JRos2Client implements AutoCloseable usually, or we just null it
@@ -132,24 +140,21 @@ public class Ros2Bridge implements RoboticsBridge {
     @Override
     @SuppressWarnings("unchecked")
     public boolean publish(String topic, Object message) {
-        if (!connected || client == null)
+        if (!connected || client == null || topic == null || message == null)
             return false;
 
         // This requires the message object to be a valid id.jrosmessages.Message
-        if (message instanceof Message) {
+        if (message instanceof Message msg) {
             try {
-                // Wrap message in a Publisher as expected by JRosClient
-                // We use SubmissionPublisher (standard Java Flow API)
-                // Use TopicSubmissionPublisher which combines Topic info and
-                // SubmissionPublisher capabilities
-                Class<Message> msgClass = (Class<Message>) message.getClass();
-                id.jrosclient.TopicSubmissionPublisher<Message> publisher = new id.jrosclient.TopicSubmissionPublisher<>(
-                        msgClass, topic);
+                Class<Message> msgClass = (Class<Message>) msg.getClass();
+                id.jrosclient.TopicSubmissionPublisher<Message> publisher = publishers.computeIfAbsent(topic, t -> {
+                    id.jrosclient.TopicSubmissionPublisher<Message> p = new id.jrosclient.TopicSubmissionPublisher<>(
+                            msgClass, t);
+                    client.publish(p);
+                    return p;
+                });
 
-                client.publish(publisher);
-                publisher.submit((Message) message);
-                publisher.close();
-
+                publisher.submit(msg);
                 return true;
             } catch (Exception e) {
                 logger.error("Failed to publish ROS2 message", e);

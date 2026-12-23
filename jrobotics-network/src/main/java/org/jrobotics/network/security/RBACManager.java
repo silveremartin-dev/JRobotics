@@ -84,6 +84,15 @@ public class RBACManager {
      * @return the created user
      */
     public User registerUser(String username, String passwordHash, String roleName) {
+        if (username == null || username.isBlank()) {
+            throw new IllegalArgumentException("Username must not be null or blank");
+        }
+        if (passwordHash == null) {
+            throw new IllegalArgumentException("Password hash must not be null");
+        }
+        if (roleName == null) {
+            throw new IllegalArgumentException("Unknown role: null");
+        }
         Role role = roles.get(roleName);
         if (role == null) {
             throw new IllegalArgumentException("Unknown role: " + roleName);
@@ -106,12 +115,15 @@ public class RBACManager {
             return null;
         }
         User user = users.get(username);
+        byte[] actual = passwordHash.getBytes(StandardCharsets.UTF_8);
         if (user != null && user.getPasswordHash() != null) {
             byte[] expected = user.getPasswordHash().getBytes(StandardCharsets.UTF_8);
-            byte[] actual = passwordHash.getBytes(StandardCharsets.UTF_8);
             if (MessageDigest.isEqual(expected, actual)) {
                 return user;
             }
+        } else {
+            // Constant-time dummy comparison to reduce user-enumeration timing signal
+            MessageDigest.isEqual(actual, actual);
         }
         return null;
     }
@@ -134,6 +146,9 @@ public class RBACManager {
      * @return true if user has permission
      */
     public boolean hasPermission(String username, Permission permission) {
+        if (username == null || permission == null) {
+            return false;
+        }
         User user = users.get(username);
         if (user == null)
             return false;
@@ -146,6 +161,9 @@ public class RBACManager {
      * @param role the role to add
      */
     public void addRole(Role role) {
+        if (role == null || role.getName() == null) {
+            throw new IllegalArgumentException("Role and role name must not be null");
+        }
         roles.put(role.getName(), role);
     }
 
@@ -165,7 +183,7 @@ public class RBACManager {
      * @return the role, or null
      */
     public Role getRole(String name) {
-        return roles.get(name);
+        return name != null ? roles.get(name) : null;
     }
 
     /**

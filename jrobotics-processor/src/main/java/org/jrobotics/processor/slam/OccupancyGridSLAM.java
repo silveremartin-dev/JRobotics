@@ -60,6 +60,9 @@ public class OccupancyGridSLAM {
      * @param resolution cell size in meters
      */
     public OccupancyGridSLAM(int width, int height, double resolution) {
+        if (width <= 0 || height <= 0 || !Double.isFinite(resolution) || resolution <= 0) {
+            throw new IllegalArgumentException("Grid dimensions and resolution must be positive");
+        }
         this.width = width;
         this.height = height;
         this.resolution = resolution;
@@ -94,7 +97,7 @@ public class OccupancyGridSLAM {
             double range = scanRanges[i];
             double angle = robotTheta + scanAngles[i];
 
-            if (range <= 0 || range >= maxRange)
+            if (!Double.isFinite(range) || !Double.isFinite(angle) || range <= 0 || range >= maxRange)
                 continue;
 
             // Ray casting
@@ -218,11 +221,13 @@ public class OccupancyGridSLAM {
 
     // Coordinate conversions
     private int worldToGridX(double x) {
-        return (int) ((x - originX) / resolution);
+        double raw = Math.floor((x - originX) / resolution);
+        return (int) Math.max(-1, Math.min(width, raw));
     }
 
     private int worldToGridY(double y) {
-        return (int) ((y - originY) / resolution);
+        double raw = Math.floor((y - originY) / resolution);
+        return (int) Math.max(-1, Math.min(height, raw));
     }
 
     private boolean isValidCell(int gx, int gy) {
@@ -230,20 +235,23 @@ public class OccupancyGridSLAM {
     }
 
     private void normalizeTheta() {
-        while (robotTheta > Math.PI)
-            robotTheta -= 2 * Math.PI;
-        while (robotTheta < -Math.PI)
-            robotTheta += 2 * Math.PI;
+        if (!Double.isFinite(robotTheta)) {
+            robotTheta = 0.0;
+            return;
+        }
+        robotTheta = Math.IEEEremainder(robotTheta, 2.0 * Math.PI);
     }
 
-    // Bresenham's line algorithm
+    // Bresenham's line algorithm (bounded to prevent overflow/OOM)
     private List<int[]> bresenham(int x0, int y0, int x1, int y1) {
         List<int[]> cells = new ArrayList<>();
         int dx = Math.abs(x1 - x0), dy = Math.abs(y1 - y0);
         int sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1;
         int err = dx - dy;
+        int maxSteps = width + height + 4;
+        int steps = 0;
 
-        while (true) {
+        while (steps++ < maxSteps) {
             cells.add(new int[] { x0, y0 });
             if (x0 == x1 && y0 == y1)
                 break;
